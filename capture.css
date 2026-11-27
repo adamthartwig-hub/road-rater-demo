@@ -95,3 +95,6 @@ button,input,select,textarea{font:inherit;color:inherit}
 
 .card.install{border-color:var(--teal);background:#F2F8F8}
 @media (display-mode: standalone){.cap-top{padding-top:calc(14px + env(safe-area-inset-top))}}
+#sheet.nolist #sSearch,#sheet.nolist .slist,#sheet.nolist .newst>.small{display:none}
+#sheet.nolist .newst{margin-top:6px}
+.warn-t{color:#9a5b00}

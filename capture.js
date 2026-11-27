@@ -93,10 +93,12 @@ async function renderDrives() {
       <div class="row"><button class="btn sm" data-drv="${m.id}">Save walk file</button><button class="btn danger sm" data-del="${m.id}">Delete</button></div>
       <div class="small muted" style="margin-top:6px">${esc(n.drive)}</div></div>`;
     return `<div class="drive-item"><b>${esc(m.muni || "Drive")}</b>${m.practice ? ` <span class="muted">(practice GPS)</span>` : ""}<div class="muted">${new Date(m.started).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })} · ${fmt(m.duration)} · ${mi.toFixed(2)} mi · ${m.segs.length} street${m.segs.length === 1 ? "" : "s"} · ${tagCount(m)} · ${(m.size / 1e6).toFixed(0)} MB</div>
-      <div class="row"><button class="btn sm" data-vid="${m.id}">Save video</button><button class="btn sm" data-drv="${m.id}">Save drive file</button><button class="btn danger sm" data-del="${m.id}">Delete</button></div>
+      ${m.segs.length ? `<div class="small" style="margin-top:4px">${m.segs.map(s => `${esc(s.road)} <span class="muted">${fmt(s.start)}</span>`).join(" · ")}</div>` : `<div class="small warn-t" style="margin-top:4px">No streets were marked. You can still match the video to streets in the rating app with each segment's video time.</div>`}
+      <div class="row"><button class="btn sm" data-both="${m.id}">Save video and street data</button><button class="btn sec sm" data-vid="${m.id}">Video only</button><button class="btn sec sm" data-drv="${m.id}">Data only</button><button class="btn danger sm" data-del="${m.id}">Delete</button></div>
       <div class="small muted" style="margin-top:6px">${esc(n.video)} and ${esc(n.drive)}</div></div>`;
   }).join("") + est : `<span>No drives yet.</span>${est}`;
   $$("[data-vid]").forEach(b => b.onclick = () => saveVideo(b.dataset.vid, b));
+  $$("[data-both]").forEach(b => b.onclick = () => saveBoth(b.dataset.both, b));
   $$("[data-drv]").forEach(b => b.onclick = async () => { const m = await getDrive(b.dataset.drv); download(names(m).drive, new Blob([JSON.stringify(driveFile(m))], { type: "application/json" })); });
   $$("[data-del]").forEach(b => b.onclick = async () => { if (!confirm("Delete this drive from the phone? Save the video and drive file first.")) return; await delDrive(b.dataset.del); renderDrives(); });
   $$("[data-recover]").forEach(b => b.onclick = async () => {
@@ -104,6 +106,18 @@ async function renderDrives() {
     m.size = ch.reduce((a, c) => a + c.size, 0); m.duration = Math.max(m.gps.length ? m.gps[m.gps.length - 1][0] : 0, ch.length * CHUNK_MS / 1000);
     m.segs.forEach(s => { if (s.end == null) s.end = m.duration; }); m.status = "done"; await putDrive(m); renderDrives();
   });
+}
+// Video and the .drive.json street/GPS file together, so the data never gets left behind
+async function saveBoth(id, btn) {
+  const m = await getDrive(id), ch = await getChunks(id), n = names(m);
+  const blob = new Blob(ch, { type: m.mime || "video/" + m.ext });
+  const vid = new File([blob], n.video, { type: blob.type });
+  const data = new File([JSON.stringify(driveFile(m))], n.drive, { type: "application/json" });
+  if (navigator.canShare && /iPhone|iPad|Android/i.test(navigator.userAgent) && navigator.canShare({ files: [vid, data] })) {
+    try { await navigator.share({ files: [vid, data], title: n.video }); return; } catch (e) { if (e.name === "AbortError") return; }
+  }
+  download(n.drive, data); setTimeout(() => download(n.video, blob), 600);
+  if (btn) { btn.textContent = "Downloaded both files"; setTimeout(() => btn.textContent = "Save video and street data", 2500); }
 }
 async function saveVideo(id, btn) {
   const m = await getDrive(id), ch = await getChunks(id), n = names(m);
@@ -154,8 +168,8 @@ function startRec() {
     $("#recDot").classList.add("on"); $("#bRec").textContent = "Stop recording"; $("#bRec").classList.add("on");
     $("#bStreet").disabled = false; $("#bFlag").disabled = false; $("#bStop").textContent = "Stop drive";
     C.timer = setInterval(() => $("#recTime").textContent = fmt(now()), 500);
-    toast("Recording");
-    if (C.list.length) openSheet();
+    if (C.pending) { const s = C.pending; C.pending = null; startStreet(s); toast(`Recording. Started ${s.road}`); }
+    else { toast("Recording"); openSheet(); }
   };
   C.rec.onstop = finish;
   C.rec.start(CHUNK_MS);
@@ -169,15 +183,16 @@ async function finish() {
   const ch = await getChunks(m.id); m.size = ch.reduce((a, c) => a + c.size, 0);
   await putDrive(m);
   $("#recDot").classList.remove("on"); $("#bRec").textContent = "Start recording"; $("#bRec").classList.remove("on");
-  $("#bStreet").disabled = true; $("#bEnd").disabled = true; $("#bFlag").disabled = true; $("#bStop").textContent = "Close";
+  $("#bStreet").disabled = false; $("#bEnd").disabled = true; $("#bFlag").disabled = true; $("#bStop").textContent = "Close";
   $("#recTime").textContent = "Saved " + fmt(dur); streetBar();
-  toast(`Drive saved: ${fmt(dur)}, ${m.segs.length} street${m.segs.length === 1 ? "" : "s"}`);
+  toast(m.segs.length ? `Drive saved: ${fmt(dur)}, ${m.segs.length} street${m.segs.length === 1 ? "" : "s"}` : `Drive saved: ${fmt(dur)}. No streets were marked.`, 3500);
 }
 $("#bStop").onclick = () => {
   if (C.recording) { if (confirm("Stop recording and save this drive?")) stopRec(); return; }
   closeCam();
 };
 function closeCam() {
+  C.pending = null;
   stopGPS(); C.stream?.getTracks().forEach(t => t.stop()); C.stream = null; C.wake?.release?.(); C.wake = null;
   $("#scrDrive").classList.remove("on"); $("#scrStart").classList.add("on"); renderDrives(); window.scrollTo(0, 0);
 }
@@ -211,11 +226,13 @@ function stopGPS() { if (C.watch != null) navigator.geolocation.clearWatch(C.wat
 function streetBar() {
   const b = $("#streetBar");
   if (C.cur) b.innerHTML = `<div class="small">On since ${fmt(C.cur.start)}</div><b>${esc(C.cur.road)}</b>${C.cur.limits ? `<div class="lim">${esc(C.cur.limits)}</div>` : ""}`;
-  else b.innerHTML = `<span class="muted-l">${C.recording ? "Between streets. Tap Start street at the next one." : "No street started"}</span>`;
-  $("#bStreet").textContent = C.cur ? "Next street" : "Start street";
-  $("#bEnd").disabled = !C.cur;
+  else if (!C.recording && C.pending) b.innerHTML = `<div class="small">Starting street</div><b>${esc(C.pending.road)}</b>${C.pending.limits ? `<div class="lim">${esc(C.pending.limits)}</div>` : ""}<div class="small">Tap Start recording when you're at the start.</div>`;
+  else b.innerHTML = `<span class="muted-l">${C.recording ? "Between streets. Tap Start street at the next one." : "Tap Starting street to name the first street, then Start recording."}</span>`;
+  $("#bStreet").textContent = C.recording ? (C.cur ? "Next street" : "Start street") : (C.pending ? "Change street" : "Starting street");
+  $("#bEnd").disabled = !C.cur || !C.recording;
 }
 function startStreet(s) {
+  if (!C.recording) { C.pending = { id: s.id || "", code: s.code || "", road: s.road, limits: s.limits || "" }; closeSheet(); streetBar(); toast(`Starting street: ${s.road}`); return; }
   const t = r1(now());
   if (C.cur) C.cur.end = t;
   C.cur = { id: s.id || "", code: s.code || "", road: s.road, limits: s.limits || "", start: t, end: null };
@@ -227,7 +244,9 @@ $("#bStreet").onclick = openSheet;
 $("#bEnd").onclick = () => { if (!C.cur) return; C.cur.end = r1(now()); toast(`Ended ${C.cur.road}`); C.cur = null; streetBar(); };
 function openSheet() {
   $("#sheet").hidden = false; $("#sSearch").value = ""; $("#sRoad").value = ""; $("#sLim").value = ""; drawList();
-  $("#sheetH").textContent = C.cur ? `Next street after ${C.cur.road}` : "Which street?";
+  $("#sheetH").textContent = C.cur ? `Next street after ${C.cur.road}` : C.recording ? "Which street are you on?" : "Which street are you starting on?";
+  $("#sheet").classList.toggle("nolist", !C.list.length);
+  if (!C.list.length) setTimeout(() => $("#sRoad").focus(), 50);
 }
 function closeSheet() { $("#sheet").hidden = true; }
 function drawList() {
