@@ -2,6 +2,8 @@
    (Overpass) from OpenStreetMap, then marks every road within about 15 m (50 ft) of a drive GPS point
    as driven. The boundary and roads are kept in S.coverage so the check works offline later. */
 const COV = { busy: false, msg: null, matches: [], drawing: false, corner: null, memo: null, focus: null };
+// The municipality's place on the map, found in step 1 so every map can zoom to it.
+const AREA = { busy: false, msg: null, matches: [], tried: new Set() };
 const COV_ATTR = "Road network \u00a9 OpenStreetMap contributors, ODbL";
 const COV_NEAR = 15, COV_PIECE = 50, M_PER_MI = 1609.344;
 const COV_HW = ["residential", "unclassified", "tertiary", "secondary", "primary", "living_street", "service"];
@@ -119,6 +121,42 @@ async function nominatimSearch(q) {
   const list = await r.json();
   return (Array.isArray(list) ? list : []).map(x => ({ name: x.name || x.display_name, display: x.display_name, type: x.type, cat: x.category, osm: `${x.osm_type}/${x.osm_id}`, boundary: geoToBoundary(x.geojson) }));
 }
+// Boundary search. Nominatim often knows a place by its short name without "Borough" or "Township", so try both.
+async function placeSearch(q) {
+  let list = (await nominatimSearch(q)).filter(x => x.boundary);
+  const q2 = q.replace(/\b(township|borough|city|town|village|twp|boro)\b\.?/gi, " ").replace(/\s+,/g, ",").replace(/\s{2,}/g, " ").trim();
+  if (!list.length && q2 !== q && q2.split(",")[0].trim()) list = (await nominatimSearch(q2)).filter(x => x.boundary);
+  return list;
+}
+function bestMatch(list, name) {
+  const core = nameCore(name);
+  return list.find(x => x.cat === "boundary" && nameCore(x.name) === core) || list.find(x => nameCore(x.name).includes(core) || core.includes(nameCore(x.name)));
+}
+// Look up the municipality and keep its boundary in the project. loud: show messages. showAll: list the other matches.
+async function areaFind(loud, showAll) {
+  const name = covPlaceName(), q = covQuery();
+  const done = () => { if (typeof areaRefreshMsg === "function") areaRefreshMsg(); rMap(); if (typeof renderStepper === "function") renderStepper(); };
+  if (!name) { if (loud) { AREA.msg = { t: "err", text: "Type the name of the municipality first, for example Winfield Township." }; done(); } return; }
+  if (AREA.busy) return;
+  AREA.tried.add(q); AREA.busy = true; AREA.msg = null; AREA.matches = []; done();
+  let list = [];
+  try { list = await placeSearch(q); }
+  catch (e) { console.warn(e); AREA.busy = false; if (loud) AREA.msg = { t: "err", text: `Couldn't reach the map lookup for ${q}. Check the internet connection. You can keep going and find it later.` }; done(); return; }
+  AREA.busy = false;
+  if (!list.length) { if (loud) AREA.msg = { t: "err", text: `No boundary was found for ${q}. Check the spelling, the county and the state. You can keep going without it.` }; done(); return; }
+  const best = bestMatch(list, name);
+  if (best) setArea(best, q, true);
+  else if (loud) AREA.msg = { t: "info", text: `More than one place matched ${q}. Pick the right one below.` };
+  if (showAll || !best) AREA.matches = list.slice(0, 5);
+  done();
+}
+function setArea(x, q, quiet) {
+  if (!x || !x.boundary) return;
+  S.area = { name: x.name || "", display: x.display || x.name || "", osm: x.osm || "", type: x.type || "", q: q || covQuery(), fetched: new Date().toISOString(), boundary: x.boundary };
+  if (S.coverage && S.coverage.place?.kind !== "box" && S.coverage.place?.osm && x.osm && S.coverage.place.osm !== x.osm) { S.coverage = null; COV.memo = null; }
+  MAP.fitKey = null; persist();
+  if (!quiet) { if (typeof areaRefreshMsg === "function") areaRefreshMsg(); rMap(); if (typeof renderStepper === "function") renderStepper(); }
+}
 function nameCore(s) { return String(s || "").toLowerCase().replace(/\b(township|borough|city|town|village|of|the|twp|boro)\b/g, "").replace(/[^a-z]/g, ""); }
 async function overpassRoads(bx) {
   const hw = COV_HW.join("|");
@@ -155,27 +193,30 @@ async function covLoadRoads(place) {
     COV.msg = (S.drives || []).some(d => d.gps.length) && !inside
       ? { t: "err", text: `None of the drive GPS falls inside ${place.display || place.name}. This may be the wrong place. Pick another match or draw a box around the area.`, offer: true }
       : null;
+    if ((place.kind || "boundary") === "boundary" && (!S.area || S.area.osm !== place.osm)) S.area = { name: place.name || "", display: place.display || place.name || "", osm: place.osm || "", type: place.type || "", q: covQuery(), fetched: new Date().toISOString(), boundary: place.boundary };
+    MAP.fitKey = null;
     persist(); toast(`Coverage checked: ${roads.length} road pieces from OpenStreetMap`);
   } catch (e) {
     console.warn(e);
     COV.msg = { t: "err", text: `Couldn't get the road network (${e.message}). The road data service may be busy. Try again in a few minutes.`, retry: place, offer: true };
   } finally { COV.busy = false; }
-  if (ui.tab === "map") rMap();
+  rMap(); if (typeof renderStepper === "function") renderStepper();
 }
 async function covCheck(force) {
   if (S.coverage && !force) { MAP.vis = { ...(MAP.vis || {}), cov: true }; COV.fit = true; COV.msg = null; rMap(); return; }
+  if (S.area && S.area.boundary?.length && !COV.pick) { await covLoadRoads({ ...S.area, kind: "boundary" }); return; }
   const name = covPlaceName();
-  if (!name) { COV.msg = { t: "err", text: "Enter the municipality name in Setup first, or draw a box on the map.", offer: true }; rMap(); return; }
+  if (!name) { COV.msg = { t: "err", text: "Type the municipality name in step 1 first, or draw a box on the map.", offer: true }; rMap(); return; }
   const q = covQuery();
   COV.busy = true; COV.msg = { t: "info", text: `Looking up the boundary for ${q}.` }; COV.matches = []; covRefreshPanel();
   let list = [];
-  try { list = await nominatimSearch(q); }
+  try { list = await placeSearch(q); }
   catch (e) { console.warn(e); COV.busy = false; COV.msg = { t: "err", text: `Couldn't look up the boundary for ${q}. Check the internet connection, or draw a box around the area on the map.`, offer: true }; rMap(); return; }
   COV.busy = false;
   const withPoly = list.filter(x => x.boundary);
   COV.matches = withPoly.slice(0, 5);
-  if (!withPoly.length) { COV.msg = { t: "err", text: `No boundary was found for ${q}. Check the municipality, county and state in Setup, or draw a box around the area on the map.`, offer: true }; rMap(); return; }
-  const core = nameCore(name), best = withPoly.find(x => x.cat === "boundary" && nameCore(x.name) === core) || withPoly.find(x => nameCore(x.name).includes(core) || core.includes(nameCore(x.name)));
+  if (!withPoly.length) { COV.msg = { t: "err", text: `No boundary was found for ${q}. Check the municipality, county and state in step 1, or draw a box around the area on the map.`, offer: true }; rMap(); return; }
+  const best = bestMatch(withPoly, name);
   if (!best) { COV.msg = { t: "err", text: `The boundary lookup didn't find ${name} by name. Pick the right place from the list below, or draw a box.`, offer: true }; rMap(); return; }
   await covLoadRoads({ ...best, kind: "boundary" });
 }
@@ -223,7 +264,7 @@ function covPanelHTML() {
     <div class="small muted">${esc(C.attribution || COV_ATTR)}</div>
     <div class="row" style="margin-top:8px"><button class="btn sec sm" id="covRefresh" ${COV.busy ? "disabled" : ""}>Refresh</button><button class="btn sec sm" id="covWrong">Wrong place?</button></div>`;
 }
-function covRefreshPanel() { const p = $("#covPanel"); if (p) { p.innerHTML = covPanelHTML(); covBindPanel(); } const b = $("#bCov"); if (b) b.disabled = COV.busy; }
+function covRefreshPanel() { const p = $("#covPanel"); if (p) { p.innerHTML = covPanelHTML(); covBindPanel(); } const b = $("#bCov"); if (b) { b.disabled = COV.busy; b.textContent = COV.busy ? "Checking..." : "Check coverage"; } const o = $("#bCovOver"); if (o && COV.busy) o.closest(".map-over").hidden = true; }
 function covBindPanel() {
   const res = covCompute();
   const st = $("#covState"); if (st) st.onchange = e => { S.coverage.hideState = e.target.checked; COV.memo = null; persist(); rMap(); };
@@ -231,8 +272,8 @@ function covBindPanel() {
   const rt = $("#covRetry"); if (rt) rt.onclick = () => covLoadRoads(COV.msg.retry);
   const wr = $("#covWrong"); if (wr) wr.onclick = async () => {
     COV.pick = true;
-    if (!COV.matches.length && covPlaceName()) { try { COV.matches = (await nominatimSearch(covQuery())).filter(x => x.boundary).slice(0, 5); } catch { COV.msg = { t: "err", text: "Couldn't reach the boundary lookup. You can still draw a box on the map.", offer: true }; } }
-    if (!COV.matches.length && !COV.msg) COV.msg = { t: "err", text: "No other matches. Check the county and state in Setup, or draw a box on the map.", offer: true };
+    if (!COV.matches.length && covPlaceName()) { try { COV.matches = (await placeSearch(covQuery())).slice(0, 5); } catch { COV.msg = { t: "err", text: "Couldn't reach the boundary lookup. You can still draw a box on the map.", offer: true }; } }
+    if (!COV.matches.length && !COV.msg) COV.msg = { t: "err", text: "No other matches. Check the county and state in step 1, or draw a box on the map.", offer: true };
     covRefreshPanel();
   };
   const dr = $("#covDraw"); if (dr) dr.onclick = () => { COV.drawing = !COV.drawing; COV.corner = null; rMap(); };

@@ -49,6 +49,7 @@ function importDrive(raw) {
   }
   const tags = importDriveAssets(raw, d);
   persist();
+  if (typeof MAP !== "undefined") MAP.fitKey = null;
   return { linked, added, tags, flags: d.flags.length, points: d.gps.length, video: d.video };
 }
 /* Drives recorded with the capture page in this same browser or Home Screen app.
@@ -75,7 +76,7 @@ async function loadPhoneDrives() {
   const out = list.map(m => importDrive(phoneDriveFile(m)));
   const L2 = out.reduce((a, r) => a + r.linked, 0), A = out.reduce((a, r) => a + r.added, 0), G = out.reduce((a, r) => a + r.tags, 0), P = out.reduce((a, r) => a + r.points, 0);
   toast(`${out.length} drive${out.length === 1 ? "" : "s"} loaded from this device: ${L2 + A} street segment${L2 + A === 1 ? "" : "s"}${G ? `, ${G} tags` : ""}${P ? "" : ". No GPS was recorded, so nothing can go on the map"}`, 5000);
-  renderAll(); return out.length;
+  MAP.fitKey = null; renderAll(); return out.length;
 }
 async function readDriveFiles(files) {
   const out = [];
@@ -96,65 +97,108 @@ function lineStyle(s) {
   const r = s.nr ? null : s.r?.final;
   return r ? { color: RATING_COLORS[r], weight: 7, opacity: 1 } : { color: "#7d8a96", weight: 5, opacity: .9, dashArray: "6 8" };
 }
-function rMap() {
-  const el = $("#tab-map");
-  const withTrack = S.segments.filter(segTrack), drives = S.drives || [];
+// Plain-language legend, so nobody has to guess what a line means.
+function legendHTML(mode, cov) {
+  const it = [];
+  if (mode !== "muni") it.push(`<div><span class="sw drv-sw"></span>Thin blue line: the route you drove</div>`);
+  if (mode === "review" || mode === "drives") {
+    it.push(...[[5, "Excellent"], [4, "Good"], [3, "Fair"], [2, "Poor"], [1, "Failed"]].map(([r, l]) => `<div><span class="sw" style="background:${RATING_COLORS[r]}"></span>Rated ${r}: ${l}</div>`));
+    it.push(`<div><span class="sw dash"></span>Gray dashes: not rated yet</div>`);
+  }
+  if (cov) it.push(`<div><span class="sw covmiss"></span>Red dashes: not driven yet</div>`, `<div><span class="sw covok"></span>Gray line: driven</div>`);
+  it.push(`<div><span class="sw covbnd"></span>Dotted outline: municipal boundary</div>`);
+  return `<div class="legend plain">${it.join("")}</div>`;
+}
+function areaBoundary() { return S.area?.boundary?.length ? S.area.boundary : S.coverage?.place?.kind !== "box" && S.coverage?.boundary?.length ? S.coverage.boundary : null; }
+/* One map, shown inside the steps. mode: muni | drives | coverage | review */
+function mapView(host, mode) {
+  if (!host) return;
+  $$(".map-host, #revBody").forEach(h => { if (h !== host && h.querySelector(".bigmap")) h.innerHTML = ""; });
+  MAP.host = host; MAP.mode = mode; MAP.amk = {}; host.dataset.mode = mode;
+  const withTrack = S.segments.filter(segTrack), drives = S.drives || [], gpsDrives = drives.filter(d => d.gps.length > 1);
   const flags = drives.flatMap(d => d.flags.filter(f => f.lat != null).map(f => ({ ...f, video: d.video })));
   const assets = (S.assets || []).filter(a => a.lat != null);
-  el.innerHTML = `
-  <div class="row" style="align-items:flex-end"><div><h2 style="margin-bottom:4px">Road map</h2>
-    <p class="lead" style="margin:0">Each segment is drawn from the GPS track recorded with its video, colored by condition rating. Record drives with the <a href="capture.html" target="_blank" rel="noopener">phone capture page</a>, then load the drive files here or with the videos.</p></div>
-    <span class="spacer"></span><button class="btn sec" id="bPhoneDrv" hidden>Load drives from this device</button><button class="btn" id="bDrives">Load drive files</button><button class="btn teal" id="bCov" title="Find public roads in the municipality that no drive has covered yet">Check coverage</button><input type="file" id="drvIn" accept=".json,application/json" multiple hidden></div>
-  <div class="map-wrap">
-    <div id="bigMap" class="bigmap" role="region" aria-label="Map of rated road segments"></div>
-    <div class="card map-side">
-      ${noticeHTML()}
-      <div id="covPanel">${covPanelHTML()}</div>
-      <h3 style="margin-top:18px">On the map</h3>
-      <div class="small">${withTrack.length} of ${S.segments.length} segments have GPS${drives.length ? ` from ${drives.length} drive${drives.length === 1 ? "" : "s"}` : ""}.${assets.length ? ` ${assets.filter(a => a.type === "sign").length} signs and ${assets.filter(a => a.type === "inlet").length} inlets with GPS.` : ""}${flags.length ? ` ${flags.length} road issue${flags.length === 1 ? "" : "s"}.` : ""}</div>
-      <div class="legend">${[[5, "5 Excellent"], [4, "4 Good"], [3, "3 Fair"], [2, "2 Poor"], [1, "1 Failed"]].map(([r, l]) => `<div><span class="sw" style="background:${RATING_COLORS[r]}"></span>${l}</div>`).join("")}<div><span class="sw dash"></span>Not rated yet</div><div><span class="amk sign"></span>Sign</div><div><span class="amk inlet"></span>Stormwater inlet</div><div><span class="amk sign bad"></span>Red ring: needs attention</div><div><span class="sw flagdot"></span>Road issue from the drive</div></div>
-      <p class="small muted" style="margin-top:10px">Use the layer box on the map to show or hide segments, signs, inlets and road issues.</p>
-      ${drives.length ? `<h3 style="margin-top:16px">Drives</h3>${drives.map(d => `<div class="small drv"><b>${esc(d.video)}</b><br><span class="muted">${d.started ? new Date(d.started).toLocaleDateString() : ""} · ${fmtClipTime(d.duration)} · ${gpsMiles(d.gps).toFixed(2)} mi${d.practice ? " · practice GPS" : ""}</span></div>`).join("")}` : ""}
-      ${S.segments.length && withTrack.length < S.segments.length ? `<p class="small muted" style="margin-top:14px">Segments without GPS stay off the map. They still count everywhere else.</p>` : ""}
-    </div>
-  </div>`;
-  $("#bDrives").onclick = () => $("#drvIn").click();
-  $("#bCov").onclick = () => covCheck(false); $("#bCov").disabled = COV.busy; covBindPanel();
-  phoneDrives().then(l => { const b = $("#bPhoneDrv"); if (!b || !l.length) return; b.hidden = false; b.textContent = `Load ${l.length} drive${l.length === 1 ? "" : "s"} from this device`; b.onclick = () => loadPhoneDrives().then(() => { if (ui.tab === "map") rMap(); }); });
-  $("#drvIn").onchange = async e => { const n = await readDriveFiles(e.target.files); e.target.value = ""; if (!n) toast("No drive files found. They end in .drive.json"); rMap(); };
-  if (!window.L) { $("#bigMap").innerHTML = `<div class="empty">The map library didn't load.</div>`; return; }
-  if (MAP.map) { MAP.map.remove(); MAP.map = null; }
-  const m = MAP.map = L.map("bigMap", { scrollWheelZoom: true, zoomSnap: 0.25 }).setView([40.9, -77.8], 7);
+  const showCov = mode === "coverage" && !!S.coverage;
+  let side = "";
+  if (mode === "coverage") side = `<div class="card map-side">${noticeHTML()}${S.coverage ? "" : `<button type="button" class="btn teal big wide" id="bCov" ${COV.busy ? "disabled" : ""}>Check coverage</button>`}<div id="covPanel">${covPanelHTML()}</div><details class="fold-plain" ${window.innerWidth > 700 ? "open" : ""}><summary>What the lines mean</summary>${legendHTML(mode, true)}</details></div>`;
+  else if (mode === "review") side = `<div class="card map-side">${noticeHTML()}<h3>On the map</h3><p class="small">${withTrack.length} of ${plural(S.segments.length, "street")} ${withTrack.length === 1 ? "has" : "have"} GPS${gpsDrives.length ? ` from ${plural(gpsDrives.length, "drive")}` : ""}.${assets.length ? ` ${assets.filter(a => a.type === "sign").length} signs and ${assets.filter(a => a.type === "inlet").length} inlets.` : ""} Tap a street to see its rating.</p>${legendHTML(mode, false)}${S.segments.length && withTrack.length < S.segments.length ? `<p class="small muted" style="margin-top:12px">Streets without GPS stay off the map. They still count everywhere else.</p>` : ""}</div>`;
+  const solo = mode === "muni" || mode === "drives";
+  host.innerHTML = `<div class="map-wrap ${solo ? "solo" : ""}"><div class="map-main"><div id="bigMap" class="bigmap" role="region" aria-label="Map of the municipality and its streets"></div><div class="map-over" id="mapOver" hidden></div><button type="button" class="map-btn" id="bFitAll" hidden>Show whole area</button></div>${side}</div>${solo && mode === "drives" ? `<details class="fold-plain"><summary>What the lines mean</summary>${legendHTML(mode, false)}</details>` : ""}`;
+  if (mode === "coverage") { const bc = $("#bCov", host); if (bc) bc.onclick = () => covCheck(false); covBindPanel(); }
+  const over = (title, text, btn, cls) => { const o = $("#mapOver", host); o.hidden = false; o.innerHTML = `<div class="mo-card${cls ? " " + cls : ""}"${cls ? ' role="alert"' : ""}><div class="mo-t">${title}</div><p>${text}</p>${btn ? `<button type="button" class="btn big" ${btn[0] ? `data-go="${btn[0]}"` : ""} ${btn[2] ? `id="${btn[2]}"` : ""}>${btn[1]}</button>` : ""}</div>`; };
+  if (!window.L) { $("#bigMap", host).innerHTML = `<div class="empty">The map didn't load. Check the internet connection, then reload the page.</div>`; return; }
+  if (MAP.map) { try { MAP.map.stop(); MAP.map.off(); MAP.map.remove(); } catch (e) {} MAP.map = null; }
+  const m = MAP.map = L.map($("#bigMap", host), { scrollWheelZoom: mode !== "muni" && mode !== "drives", zoomSnap: 0.25, tap: true });
   L.tileLayer(TILE_URL, { maxZoom: 19, attribution: TILE_ATTR }).addTo(m);
-  if (S.project.notice) { const nc = L.control({ position: "bottomleft" }); nc.onAdd = () => { const d = L.DomUtil.create("div", "map-notice"); d.textContent = S.project.notice; return d; }; nc.addTo(m); }
-  const all = [], segL = L.layerGroup(), signL = L.layerGroup(), inletL = L.layerGroup(), flagL = L.layerGroup();
+  if (S.project.notice && mode === "review") { const nc = L.control({ position: "bottomleft" }); nc.onAdd = () => { const d = L.DomUtil.create("div", "map-notice"); d.textContent = S.project.notice; return d; }; nc.addTo(m); }
+  const data = [], segL = L.layerGroup(), signL = L.layerGroup(), inletL = L.layerGroup(), flagL = L.layerGroup();
   MAP.vis = { seg: true, sign: true, inlet: true, flag: true, cov: true, ...(MAP.vis || {}) };
-  const cov = covLayer(m), covL = cov.g;
+  // Boundary first, under everything else.
+  const bnd = areaBoundary(); let areaBounds = null;
+  if (bnd) { const bx = bndBox(bnd); areaBounds = L.latLngBounds([bx.s, bx.w], [bx.n, bx.e]);
+    if (!showCov) bnd.forEach(poly => L.polygon(poly, { color: "#0A2B50", weight: 2.5, dashArray: "2 6", fill: true, fillColor: "#0A2B50", fillOpacity: mode === "muni" ? .06 : .03, interactive: false }).addTo(m)); }
+  const cov = showCov ? covLayer(m) : { g: L.layerGroup(), res: null, bounds: null }, covL = cov.g;
   const groups = { seg: segL, sign: signL, inlet: inletL, flag: flagL, cov: covL };
-  drives.forEach(d => { if (d.gps.length > 1) L.polyline(d.gps.map(g => [g[1], g[2]]), { color: "#0A2B50", weight: 2, opacity: .35 }).addTo(segL); });
-  withTrack.forEach(s => {
-    const ll = segTrack(s).map(g => [g[1], g[2]]); all.push(...ll);
-    L.polyline(ll, { color: "#fff", weight: 11, opacity: .9 }).addTo(segL);
-    const r = s.nr ? null : s.r?.final, t = r ? T(r) : null;
-    L.polyline(ll, lineStyle(s)).addTo(segL).bindPopup(`<div class="pop"><div class="small muted">${esc(s.code)}</div><b>${esc(s.road)}</b><div class="small">${esc(segLimits(s))}${s.miles ? ` · ${mi(s.miles)} mi` : ""}</div>
-      <div style="margin:6px 0">${s.nr ? nrChip() + " Re-shoot" : r ? `${chip(r)} ${esc(t.cond)} · ${esc(t.t)}<div class="small muted">${esc(t.window)}</div>` : "Not rated yet"}</div>
-      <button class="btn sm" data-goseg="${s.id}">${r ? "Open segment" : "Rate this segment"}</button></div>`);
-  });
-  const amk = {};
-  assets.forEach(a => { all.push([a.lat, a.lon]); amk[a.id] = L.marker([a.lat, a.lon], { icon: assetIcon(a), title: `${a.code} ${assetLabel(a)}` }).addTo(a.type === "sign" ? signL : inletL).bindPopup(assetPopup(a)); });
-  flags.forEach(f => { all.push([f.lat, f.lon]); L.circleMarker([f.lat, f.lon], { radius: 7, color: "#fff", weight: 2, fillColor: "#E8A33D", fillOpacity: 1 }).addTo(flagL).bindPopup(`<b>${esc(f.note)}</b><div class="small">${f.road ? esc(f.road) + " · " : ""}${esc(f.video)} at ${fmtClipTime(f.t)}</div>`); });
-  if (!all.length) drives.forEach(d => d.gps.forEach(g => all.push([g[1], g[2]])));
-  Object.entries(groups).forEach(([k, g]) => { if (MAP.vis[k]) g.addTo(m); });
-  L.control.layers(null, { "Road segments": segL, "Signs": signL, "Stormwater inlets": inletL, "Road issues": flagL, ...(cov.res ? { "Coverage": covL } : {}) }, { collapsed: false, position: "topright" }).addTo(m);
+  if (mode !== "muni") {
+    gpsDrives.forEach(d => { const ll = d.gps.map(g => [g[1], g[2]]); data.push(...ll); L.polyline(ll, { color: "#1f5fa8", weight: 3, opacity: .55 }).addTo(segL); });
+    if (mode !== "coverage") withTrack.forEach(s => {
+      const ll = segTrack(s).map(g => [g[1], g[2]]); data.push(...ll);
+      L.polyline(ll, { color: "#fff", weight: 11, opacity: .9 }).addTo(segL);
+      const r = s.nr ? null : s.r?.final, t = r ? T(r) : null;
+      L.polyline(ll, lineStyle(s)).addTo(segL).bindPopup(`<div class="pop"><div class="small muted">${esc(s.code)}</div><b>${esc(s.road)}</b><div class="small">${esc(segLimits(s))}${s.miles ? ` · ${mi(s.miles)} mi` : ""}</div>
+        <div style="margin:6px 0">${s.nr ? nrChip() + " Needs a new video" : r ? `${chip(r)} ${esc(t.cond)} · ${esc(t.t)}<div class="small muted">${esc(t.window)}</div>` : "Not rated yet"}</div>
+        <button type="button" class="btn" data-goseg="${s.id}">${r ? "Change the rating" : "Rate this street"}</button></div>`);
+    });
+    if (mode === "review") {
+      assets.forEach(a => { data.push([a.lat, a.lon]); MAP.amk = MAP.amk || {}; MAP.amk[a.id] = L.marker([a.lat, a.lon], { icon: assetIcon(a), title: `${a.code} ${assetLabel(a)}` }).addTo(a.type === "sign" ? signL : inletL).bindPopup(assetPopup(a)); });
+      flags.forEach(f => { data.push([f.lat, f.lon]); L.circleMarker([f.lat, f.lon], { radius: 9, color: "#fff", weight: 2, fillColor: "#E8A33D", fillOpacity: 1 }).addTo(flagL).bindPopup(`<b>${esc(f.note)}</b><div class="small">${f.road ? esc(f.road) + " · " : ""}${esc(f.video)} at ${fmtClipTime(f.t)}</div>`); });
+    }
+  }
+  Object.entries(groups).forEach(([k, g]) => { if (MAP.vis[k] || k === "cov") g.addTo(m); });
+  if (mode === "review" && (assets.length || flags.length)) {
+    const ctl = L.control.layers(null, { "Streets": segL, ...(assets.some(a => a.type === "sign") ? { "Signs": signL } : {}), ...(assets.some(a => a.type === "inlet") ? { "Stormwater inlets": inletL } : {}), ...(flags.length ? { "Road issues": flagL } : {}) }, { collapsed: window.innerWidth < 900, position: "topright" }).addTo(m);
+    m.on("overlayadd overlayremove", e => { const k = Object.keys(groups).find(k => groups[k] === e.layer); if (k) MAP.vis[k] = e.type === "overlayadd"; });
+    ctl.getContainer().setAttribute("aria-label", "Show or hide things on the map");
+  }
   if (cov.res) m.attributionControl.addAttribution(esc(COV_ATTR));
-  m.on("overlayadd overlayremove", e => { const k = Object.keys(groups).find(k => groups[k] === e.layer); if (k) MAP.vis[k] = e.type === "overlayadd"; });
-  if (cov.bounds && (MAP.vis.cov || COV.fit)) m.fitBounds(cov.bounds.pad(0.03)); else if (all.length) m.fitBounds(L.latLngBounds(all).pad(0.08));
-  COV.fit = false; COV.hl = null; covMountDraw(m);
-  if (MAP.focus && amk[MAP.focus]) { const mk = amk[MAP.focus], a = assets.find(x => x.id === MAP.focus); (a.type === "sign" ? signL : inletL).addTo(m); MAP.vis[a.type] = true; m.setView(mk.getLatLng(), 18); setTimeout(() => mk.openPopup(), 120); }
+  // Where to look: never the regional default when there is a place or data.
+  let target = null;
+  if (cov.bounds) target = cov.bounds.pad(0.03);
+  else if (mode === "muni") target = areaBounds ? areaBounds.pad(0.04) : null;
+  else { const b = data.length ? L.latLngBounds(data) : null; target = b && areaBounds ? b.extend(areaBounds) : b || areaBounds; if (target) target = target.pad(0.05); }
+  const key = [mode, S.area?.osm || "", data.length, cov.res ? 1 : 0].join("|");
+  if (MAP.fitKey === key && MAP.view) m.setView(MAP.view.c, MAP.view.z);
+  else if (target) m.fitBounds(target, { maxZoom: 16 });
+  else m.setView([40.9, -77.8], 7);
+  MAP.fitKey = key;
+  m.on("moveend", () => { MAP.view = { c: m.getCenter(), z: m.getZoom() }; });
+  MAP.view = { c: m.getCenter(), z: m.getZoom() };
+  if (target) { const fb = $("#bFitAll", host); fb.hidden = false; fb.onclick = () => m.fitBounds(target, { maxZoom: 16 }); }
+  // What to do when the map has nothing to show yet.
+  const hasName = !!covPlaceName();
+  if (!target) {
+    if (hasName && !S.area && !AREA.busy && !AREA.tried.has(covQuery())) setTimeout(() => areaFind(false), 0);
+    if (AREA.busy) over("Finding the municipality", "The map will zoom in as soon as it's found.");
+    else if (mode === "muni") over(hasName ? "Tap Find on the map" : "Type the municipality name", hasName ? "The map zooms to the municipality and draws its boundary." : "Type the name, then tap Find on the map. The map zooms to it and draws the boundary.");
+    else over("Nothing on the map yet", hasName ? "The municipality wasn't found on the map yet. Check the name in step 1." : "Type the municipality name in step 1 and the map zooms to it.", ["muni", "Go to step 1: Municipality"]);
+  } else if (mode === "drives" && !gpsDrives.length) over("No drives on the map yet", "Load the drive files from the phone capture page. Each drive shows up here as a blue line.");
+  else if (mode === "coverage" && !S.coverage && gpsDrives.length && COV.msg?.t === "err") over("Coverage check didn't work", COV.msg.retry ? "The road data service didn't answer. It may be busy. Wait a minute, then tap Try again." : esc(COV.msg.text), [null, "Try again", "bCovOver"], "mo-err");
+  else if (mode === "coverage" && !S.coverage && gpsDrives.length) over("Ready to check coverage", "The app compares your drives with every public road in the municipality and marks the ones you missed in red.", [null, "Check coverage", "bCovOver"]);
+  else if (mode === "review" && !withTrack.length) over("No streets with GPS yet", "Streets show up here when they come from a drive with GPS. Ratings still count in the summary and the report.", ["drives", "Go to step 2: Add drives"]);
+  const co = $("#bCovOver", host); if (co) co.onclick = () => { const r = COV.msg?.t === "err" && COV.msg.retry; if (r) covLoadRoads(r); else covCheck(false); };
+  const mo = $("#mapOver", host); if (mo && !mo.hidden) { const close = document.createElement("button"); close.type = "button"; close.className = "mo-x"; close.setAttribute("aria-label", "Hide this message"); close.textContent = "Hide"; close.onclick = () => { mo.hidden = true; }; mo.firstElementChild.appendChild(close); }
+  COV.fit = false; COV.hl = null; if (mode === "coverage") covMountDraw(m);
+  if (MAP.focus && MAP.amk?.[MAP.focus]) { const mk = MAP.amk[MAP.focus], a = assets.find(x => x.id === MAP.focus); if (a) { (a.type === "sign" ? signL : inletL).addTo(m); MAP.vis[a.type] = true; m.setView(mk.getLatLng(), 18); setTimeout(() => mk.openPopup(), 120); } }
   MAP.focus = null;
   m.on("popupopen", e => { const b = e.popup.getElement().querySelector("[data-goseg]"); if (b) b.onclick = () => { ui.sel = b.dataset.goseg; go("rate"); };
     const g = e.popup.getElement().querySelector("[data-goasset]"); if (g) g.onclick = () => { AST.focus = g.dataset.goasset; AST.type = "all"; AST.cond = "all"; AST.q = ""; go("assets"); }; });
-  setTimeout(() => m.invalidateSize(), 50);
+  setTimeout(() => { if (MAP.map === m) m.invalidateSize(); }, 60);
+}
+// Redraw the map in whichever step is showing it.
+function rMap() {
+  const h = MAP.host;
+  if (h && h.isConnected && h.closest("section")?.classList.contains("active")) { if (MAP.mode === "coverage" && ui.tab === "coverage") { const y = window.scrollY; rCoverage(); window.scrollTo(0, y); } else mapView(h, MAP.mode); }
+  else if (MAP.map && !(h && h.isConnected)) { try { MAP.map.stop(); MAP.map.off(); MAP.map.remove(); } catch (e) {} MAP.map = null; }
 }
 
 /* ---------- mini map on the Rate tab, synced to the video ---------- */

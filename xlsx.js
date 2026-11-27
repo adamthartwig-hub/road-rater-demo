@@ -76,7 +76,7 @@
      "Describe what you saw in Observed Distress, and anything the municipality needs to confirm in Notes.",
      "Length (mi) and Surface are optional. Add lengths to get mileage totals and a budget-based paving plan in Road Rater.",
      "Log open items on Open Questions, and track remaining filming on Video Checklist.",
-     "To keep working in Road Rater, use Import Excel inventory in the tool's Setup tab and pick this file."].forEach((t, i) => {
+     "To keep working in Road Rater, open More tools, pick Street list and Excel import, tap Import Excel inventory and pick this file."].forEach((t, i) => {
       const n = st.getCell(`B${hw + 1 + i}`); n.value = `Step ${i + 1}`; n.font = { name: "Calibri", size: 10, bold: true, color: { argb: NAVY } }; n.alignment = { vertical: "top" };
       const c = st.getCell(`C${hw + 1 + i}`); c.value = t; c.font = { name: "Calibri", size: 10 }; c.alignment = { wrapText: true, vertical: "top" }; st.getRow(hw + 1 + i).height = 30;
     });

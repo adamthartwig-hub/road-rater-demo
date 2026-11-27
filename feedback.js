@@ -10,7 +10,7 @@
     const desk = document.querySelector(".top-actions");
     if (desk) {
       const a = document.createElement("a");
-      a.className = "btn ghost-light"; a.href = href; a.textContent = "Send feedback"; a.id = "bFeedback";
+      a.className = "btn ghost-light hide-sm"; a.href = href; a.textContent = "Send feedback"; a.id = "bFeedback";
       desk.insertBefore(a, desk.firstChild);
     }
     const cap = document.querySelector("#scrStart .cap-top .cap-link");

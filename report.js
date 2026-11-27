@@ -189,8 +189,8 @@ async function reportPDFBlob() {
   return doc.output("blob");
 }
 async function downloadReportPDF() {
-  try { toast("Building the PDF report"); download(`${fileSafe(S.project.municipality)}_Road_Condition_Report.pdf`, await reportPDFBlob()); toast("PDF report downloaded"); }
-  catch (e) { console.error(e); toast("Couldn't build the PDF report"); }
+  try { toast("Building the PDF report"); download(`${fileSafe(S.project.municipality)}_Road_Condition_Report.pdf`, await reportPDFBlob()); toast("PDF report downloaded"); return true; }
+  catch (e) { console.error(e); toast("Couldn't build the PDF report"); return false; }
 }
 
 /* ---------- client package ---------- */
@@ -214,6 +214,6 @@ async function clientPackageBlob() {
   return z.generateAsync({ type: "blob", compression: "DEFLATE", compressionOptions: { level: 6 } });
 }
 async function downloadPackage() {
-  try { toast("Building the client package", 8000); download(`${fileSafe(S.project.municipality)}_Road_Rating_Package.zip`, await clientPackageBlob()); toast("Client package downloaded"); }
-  catch (e) { console.error(e); toast("Couldn't build the client package"); }
+  try { toast("Building the client package", 8000); download(`${fileSafe(S.project.municipality)}_Road_Rating_Package.zip`, await clientPackageBlob()); toast("Client package downloaded"); return true; }
+  catch (e) { console.error(e); toast("Couldn't build the client package"); return false; }
 }

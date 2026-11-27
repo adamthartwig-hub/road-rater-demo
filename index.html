@@ -32,38 +32,34 @@
 </head>
 <body>
 <header class="top">
-  <div class="brand">
+  <button class="brand" id="bHome" type="button" title="Back to the start screen">
     <img src="logo.png" alt="" width="30" height="33">
-    <div>
-      <div class="brand-name">Road Rater</div>
-      <div class="brand-sub">Road condition rating · Hartwig Municipal Consulting</div>
-    </div>
-  </div>
-  <div class="project-meta" id="projectMeta"></div>
+    <span>
+      <span class="brand-name">Road Rater</span>
+      <span class="brand-sub">Road condition rating · Hartwig Municipal Consulting</span>
+    </span>
+  </button>
+  <div class="project-meta" id="projectMeta" aria-live="polite"></div>
   <div class="top-actions">
-    <a class="btn ghost-light" href="capture.html" target="_blank" rel="noopener">Phone capture</a>
-    <button class="btn ghost-light" id="btnOpen">Open project</button>
-    <button class="btn light" id="btnSave" title="Save a project file to your computer or phone (Ctrl or Cmd + S). Your work is also autosaved in this browser.">Save</button>
+    <a class="btn ghost-light hide-sm" href="capture.html" target="_blank" rel="noopener">Phone capture</a>
+    <button class="btn ghost-light hide-sm" id="btnOpen" type="button">Open project</button>
+    <button class="btn light" id="btnSave" type="button" title="Save a project file to your computer or phone (Ctrl or Cmd + S). Your work is also autosaved in this browser.">Save</button>
+    <button class="btn ghost-light" id="btnMore" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="moreMenu">More tools</button>
     <input type="file" id="fileOpen" accept=".json,.xlsx" hidden>
   </div>
 </header>
-<nav class="tabs" role="tablist">
-  <button data-tab="setup" class="active">1 · Setup</button>
-  <button data-tab="rate">2 · Rate roads</button>
-  <button data-tab="results">3 · Results</button>
-  <button data-tab="plan">4 · Paving plan</button>
-  <button data-tab="map">Map</button>
-  <button data-tab="assets">Signs and inlets</button>
-  <button data-tab="field">5 · Field notes</button>
-  <button data-tab="check">6 · Consistency check</button>
-  <button data-tab="rules">How ratings work</button>
-</nav>
+<div class="more-menu" id="moreMenu" role="menu" hidden></div>
+<nav class="stepper" id="stepper" aria-label="Steps"></nav>
 <main>
-  <section id="tab-setup" class="tab active"></section>
+  <section id="tab-welcome" class="tab"></section>
+  <section id="tab-muni" class="tab"></section>
+  <section id="tab-drives" class="tab"></section>
   <section id="tab-rate" class="tab"></section>
-  <section id="tab-results" class="tab"></section>
-  <section id="tab-plan" class="tab"></section>
-  <section id="tab-map" class="tab"></section>
+  <section id="tab-coverage" class="tab"></section>
+  <section id="tab-review" class="tab"></section>
+  <section id="tab-deliver" class="tab"></section>
+  <section id="tab-inventory" class="tab"></section>
+  <section id="tab-costs" class="tab"></section>
   <section id="tab-assets" class="tab"></section>
   <section id="tab-field" class="tab"></section>
   <section id="tab-check" class="tab"></section>

@@ -86,9 +86,9 @@ function rAssets() {
   const cnt = (ty, bad) => A.filter(a => a.type === ty && (!bad || !ASSET_GOOD(a.cond))).length;
   const w = AST.watch && A.find(a => a.id === AST.watch);
   const wv = w && videoFor({ video: w.video });
-  el.innerHTML = `
+  el.innerHTML = `${typeof toolHead === "function" ? toolHead("assets").replace(/<h2>[^<]*<\/h2>/, "") : ""}
   <div class="row" style="align-items:flex-end"><div><h2 style="margin-bottom:4px">Signs and stormwater inlets</h2>
-    <p class="lead" style="margin:0">Tag them with the <b>Tag</b> button on the phone capture page while you drive, or with <b>Tag sign or inlet</b> under the video on the Rate tab. Each one keeps its GPS position, video time and condition.</p></div>
+    <p class="lead" style="margin:0">Tag them with the <b>Tag</b> button on the phone capture page while you drive, or with <b>Tag sign or inlet</b> under the video in step 3, Rate streets. Each one keeps its GPS position, video time and condition.</p></div>
     <span class="spacer"></span><div class="row"><button class="btn sec" id="aCSV">Download CSV</button><button class="btn sec" id="aGeo">Download GeoJSON for GIS</button></div></div>
   <div class="kpis" style="margin-top:14px">
     <div class="card kpi"><div class="v">${cnt("sign")}</div><div class="l">Signs</div></div>
@@ -117,7 +117,7 @@ function rAssets() {
         <td class="nw small">${a.video ? `<button class="linkbtn" data-awatch="${a.id}">Watch ${fmtClipTime(a.t || 0)}</button>` : `<span class="muted">${a.src === "walk" ? "Walk" : "None"}</span>`}</td>
         <td style="min-width:170px"><input data-ak="note" value="${esc(a.note)}"></td>
         <td><button class="btn danger sm" data-adel="${a.id}" aria-label="Delete ${esc(a.code)}">Delete</button></td></tr>`; }).join("") || `<tr><td colspan="10" class="empty">No tags match these filters.</td></tr>`}
-      </tbody></table>` : `<div class="empty">No signs or inlets yet. Tag them while you drive with the phone capture page, or from the video on the Rate tab.</div>`}</div>
+      </tbody></table>` : `<div class="empty">No signs or inlets yet. Tag them while you drive with the phone capture page, or from the video in step 3, Rate streets.</div>`}</div>
   </div>`;
   const rr = () => { const y = window.scrollY; rAssets(); window.scrollTo(0, y); };
   $$("[data-aty]", el).forEach(b => b.onclick = () => { AST.type = b.dataset.aty; rr(); });
