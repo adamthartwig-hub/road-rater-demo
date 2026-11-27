@@ -1,11 +1,15 @@
 /* Road Rater: plan the drives. Builds the street list from the road data (PennDOT and OpenStreetMap), splits roads
    into segments at intersections, groups the chosen streets into compact drive days with a driving order, and
    makes the day sheets, the client project plan, the plan file for the phone and next year's survey. */
-const PLAN = { map: null, busy: false, msg: null, pickStart: false, open: {}, openDay: {}, cat: { local: true }, hl: null, fit: true, mIx: null };
+const PLAN = { map: null, busy: false, msg: null, pickStart: false, open: {}, openDay: {}, cat: { local: true, added: true }, hl: null, fit: true, mIx: null, draw: null, drawName: "", addOpen: {}, addQ: "" };
 const PLAN_COL = ["#1f6feb", "#d9480f", "#2b8a3e", "#ae3ec9", "#e67700", "#0c8599", "#c2255c", "#5c940d", "#364fc7", "#a61e4d", "#087f5b", "#862e9c"];
 const PLAN_A = { mph: 15, factor: 1.3, turnMin: 1, setupMin: 30, hours: 6 };
-const PLAN_MIN_M = 250, PLAN_CAT = { local: "Local", state: "State", private: "Private or unowned", osm: "OpenStreetMap only" };
-const PLAN_OWNER = { local: "Municipal", state: "PennDOT", private: "Private or unowned", osm: "Not in PennDOT records" };
+const PLAN_MIN_M = 250, PLAN_CAT = { local: "Local", state: "State", private: "Private or unowned", osm: "OpenStreetMap only", nolf: "Not on Liquid Fuels list", hand: "Added by hand" };
+const PLAN_OWNER = { local: "Municipal", state: "PennDOT", private: "Private or unowned", osm: "Not in PennDOT records", nolf: "Municipal, not Liquid Fuels", hand: "Added by hand" };
+// With PennDOT records the street list is the Liquid Fuels list. Other roads stay in the data so they can be added by hand.
+const planLFMode = R => !!R?.segs?.some(x => x.src === "PennDOT");
+const planIsAdded = x => x.cat === "hand" || !!x.added;
+function planTidy(R) { if (!planLFMode(R)) return; R.segs.forEach(x => { if (x.cat !== "local" && !planIsAdded(x)) { x.on = false; delete x.added; } }); }
 const dayCol = n => PLAN_COL[(n - 1) % PLAN_COL.length];
 
 /* ---------- geometry helpers ---------- */
@@ -26,7 +30,7 @@ const plSlug = s => plAbbr(s).toUpperCase().replace(/[^A-Z0-9]+/g, "-").replace(
 function planRaw(C) {
   const out = [], bx = bndBox(C.boundary), lat0 = (bx.s + bx.n) / 2, lon0 = (bx.w + bx.e) / 2;
   if (covUsesPD(C)) {
-    for (const w of C.pd.local) out.push({ name: w.n || (w.t ? `Township Route ${w.t.slice(2)}` : "Unnamed local road"), ref: w.t || "", cat: w.pv ? "private" : "local", lf: !!w.lf, src: "PennDOT", own: !!w.own, p: w.p });
+    for (const w of C.pd.local) out.push({ name: w.n || (w.t ? `Township Route ${w.t.slice(2)}` : "Unnamed local road"), ref: w.t || "", cat: w.lf ? "local" : w.pv ? "private" : "nolf", lf: !!w.lf, src: "PennDOT", own: !!w.own, p: w.p });
     for (const w of C.pd.state) out.push({ name: w.n || w.tr || w.sr || "State road", ref: w.sr || "", cat: "state", lf: false, src: "PennDOT", own: false, p: w.p });
     if (C.roads?.length) for (const x of covConfirm(C, C.boundary, lat0, lon0) || []) if (x.src === "OpenStreetMap") for (const l of x.lines) out.push({ name: x.name, ref: x.ref || "", cat: "osm", lf: false, src: "OpenStreetMap", own: false, p: l, uid: x.name === "Unnamed road" ? x.name + x.lines[0][0].join() : "" });
   } else for (const w of (C.roads || []).filter(covCounts)) out.push({ name: covStreetName(w), ref: w.r || "", cat: isStateRoute(w) ? "state" : "local", lf: null, src: "OpenStreetMap", own: false, p: w.p });
@@ -41,7 +45,7 @@ function planClip(w, bnd) {
   return runs;
 }
 // Only public roads split a street into segments; driveways and private lanes do not.
-const PLAN_CUT = { local: 1, state: 1 };
+const PLAN_CUT = { local: 1, state: 1, nolf: 1 };
 function planSegments(C) {
   const bnd = C.boundary, bx = bndBox(bnd), P = plProj((bx.s + bx.n) / 2);
   // Pieces grouped by street, then chained end to end.
@@ -108,11 +112,11 @@ function planSegments(C) {
   for (const key of keys) {
     const list = byKey.get(key), g = list[0].g;
     const rs = g.ref ? g.ref.replace(/\s+/g, "").replace(/^T-/, "T") : "";
-    let base = rs || plSlug(g.name); if (used.has(base)) base = rs ? `${rs}-${plSlug(g.name)}` : base; if (used.has(base) && g.cat !== "local") base += g.cat === "state" ? "-SR" : g.cat === "private" ? "-PVT" : "-OSM";
+    let base = rs || plSlug(g.name); if (used.has(base)) base = rs ? `${rs}-${plSlug(g.name)}` : base; if (used.has(base) && g.cat !== "local") base += g.cat === "state" ? "-SR" : g.cat === "private" ? "-PVT" : g.cat === "nolf" ? "-NLF" : "-OSM";
     let b2 = base, n2 = 2; while (used.has(b2)) b2 = `${base}-${n2++}`; used.set(b2, 1);
     const chainsIn = [...new Set(list.map(s => s.k))].sort((p, q) => chains[p].pts[0].xy[0] - chains[q].pts[0].xy[0]);
     list.sort((p, q) => chainsIn.indexOf(p.k) - chainsIn.indexOf(q.k) || p.a - q.a).forEach((s, i) => {
-      out.push({ id: `${b2}-${String(i + 1).padStart(2, "0")}`, road: g.name, ref: g.ref, cat: g.cat, lf: g.cat === "local" || g.cat === "private" ? !!g.lf : null, src: g.src,
+      out.push({ id: `${b2}-${String(i + 1).padStart(2, "0")}`, road: g.name, ref: g.ref, cat: g.cat, lf: g.cat === "local" || g.cat === "private" || g.cat === "nolf" ? (g.src === "PennDOT" ? !!g.lf : null) : null, src: g.src,
         limits: `${s.from} to ${s.to}`, miles: Math.round(s.m / 1609.344 * 100) / 100, geo: s.geo, key, on: g.cat === "local" });
     });
   }
@@ -237,10 +241,15 @@ async function planGetRoads() {
 function planBuild() {
   const C = S.coverage; if (!C) return;
   const prev = S.route, segs = planSegments(C);
-  if (prev?.segs?.length) { const was = new Map(prev.segs.map(x => [x.id, x.on])); segs.forEach(x => { if (was.has(x.id)) x.on = was.get(x.id); }); }
-  S.route = { v: 1, built: new Date().toISOString(), fetched: C.fetched, source: String(covAttr(C) || "").replace(/^Road data:\s*/i, ""), segs, start: prev?.start || null, mode: prev?.mode || "auto", days: prev?.days || 3, a: prev?.a || {}, fixed: {}, price: prev?.price ?? "", rateHrs: prev?.rateHrs ?? "" };
-  PLAN.fit = true; planSync(); persist(); rRoute();
-  toast(`${segs.filter(x => x.on).length} local street segments ready to plan`);
+  if (prev?.segs?.length) {
+    const was = new Map(prev.segs.map(x => [x.id, x])), ids = new Set(segs.map(x => x.id));
+    segs.forEach(x => { const o = was.get(x.id); if (!o) return; x.on = o.on; if (o.added && o.on) x.added = true; });
+    // roads added by hand, and picked roads that are no longer in the road data, stay in the plan
+    prev.segs.filter(x => planIsAdded(x) && !ids.has(x.id)).forEach(x => segs.push(x));
+  }
+  S.route = { v: 2, built: new Date().toISOString(), fetched: C.fetched, source: String(covAttr(C) || "").replace(/^Road data:\s*/i, ""), segs, start: prev?.start || null, mode: prev?.mode || "auto", days: prev?.days || 3, a: prev?.a || {}, fixed: {}, price: prev?.price ?? "", rateHrs: prev?.rateHrs ?? "" };
+  planTidy(S.route); PLAN.fit = true; PLAN.mIx = null; planSync(); persist(); rRoute();
+  toast(planLFMode(S.route) ? `${segs.filter(x => x.on && x.cat === "local").length} Liquid Fuels road segments ready to plan` : `${segs.filter(x => x.on).length} local street segments ready to plan`);
 }
 
 /* ---------- numbers for the proposal ---------- */
@@ -251,8 +260,13 @@ function planNumbers() {
   const price = R.price === "" || R.price == null ? null : Number(R.price), rateHrs = R.rateHrs === "" || R.rateHrs == null ? null : Number(R.rateHrs);
   const own = planOwn(), dup = on.filter(x => own.has(normRoad(x.road))).length;
   return { dup, segs: on.length, miles, local: sum(x => x.on && x.cat !== "state"), localAll: sum(x => x.cat === "local"), stateOut: sum(x => x.cat === "state" && !x.on), stateIn: sum(x => x.cat === "state" && x.on),
-    lf: sum(x => x.on && x.lf), other: sum(x => (x.cat === "private" || x.cat === "osm") && !x.on), days: D ? D.days.length : 0, field: D ? Math.round(D.days.reduce((a, d) => a + d.hours, 0) * 10) / 10 : 0,
+    lf: sum(x => x.on && x.lf), added: sum(x => x.on && planIsAdded(x)), addedN: on.filter(planIsAdded).length, lfm: planLFMode(R), other: sum(x => (x.cat === "private" || x.cat === "osm" || x.cat === "nolf") && !x.on), days: D ? D.days.length : 0, field: D ? Math.round(D.days.reduce((a, d) => a + d.hours, 0) * 10) / 10 : 0,
     rateHrs: Number.isFinite(rateHrs) && rateHrs > 0 ? rateHrs : null, price: Number.isFinite(price) && price > 0 ? price : null, fee: Number.isFinite(price) && price > 0 ? Math.round(price * miles) : null, D };
+}
+// The road-mile lines of the proposal numbers, the same in the step, the project plan PDF and Excel.
+function planNumRows(N) {
+  return N.lfm ? [["Liquid Fuels miles to rate", N.lf], ["Roads added (miles)", N.added], ["Total miles to rate", N.miles], ["State road miles left out", N.stateOut]]
+    : [["Local road miles", N.local], ["State road miles left out", N.stateOut], ...(N.stateIn ? [["State road miles included", N.stateIn]] : []), ["Liquid Fuels miles", N.lf]];
 }
 const fmtH = h => { const m = Math.round(h * 60); return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min`; };
 const planMoney = n => "$" + Math.round(n).toLocaleString("en-US");
@@ -260,6 +274,14 @@ const planMoney = n => "$" + Math.round(n).toLocaleString("en-US");
 /* ---------- the step ---------- */
 function rRoute() {
   const el = $("#tab-plan"); if (!el) return;
+  // keep each road list where it was when the step redraws (ticking a road redraws it)
+  const keepTop = {}; el.querySelectorAll("details.pl-cat[data-cat] .pl-roads").forEach(d => { keepTop[d.closest("details").dataset.cat] = d.scrollTop; });
+  const fo = document.activeElement, keepFocus = fo && el.contains(fo) && fo.dataset && fo.dataset.road;
+  rRouteDraw(el);
+  el.querySelectorAll("details.pl-cat[data-cat] .pl-roads").forEach(d => { const t = keepTop[d.closest("details").dataset.cat]; if (t) d.scrollTop = t; });
+  if (keepFocus) { const i = [...el.querySelectorAll("input[data-road]")].find(x => x.dataset.road === keepFocus); if (i) i.focus({ preventScroll: true }); }
+}
+function rRouteDraw(el) {
   const R = S.route, area = S.area?.boundary?.length;
   const head = stepHead("plan", "Plan the drives", R ? "Untick any roads you won't rate, check the drive days, then print the day sheets and send the plan to the phone." : "Get the road list for the municipality. The app splits it into street segments and groups them into drive days. This step is optional.");
   if (!area) { el.innerHTML = `${head}${emptyCard("Find the municipality first", "The plan is built from the roads inside the municipal boundary. Find it on the map in step 1, then come back.", [["muni", "Go to step 1", "teal"]])}<p class="small muted">Already have a street list? You can skip planning and add drives in the next step.</p>${stepFoot("plan")}`; return; }
@@ -274,14 +296,17 @@ function rRoute() {
     return;
   }
   const N = planNumbers(), D = N.D, A = planA(), st = D?.start || planStart();
-  const groups = {}; R.segs.forEach(x => { const g = groups[x.cat] ||= new Map(); let r = g.get(x.key); if (!r) g.set(x.key, r = { key: x.key, road: x.road, ref: x.ref, lf: x.lf, cat: x.cat, segs: [] }); r.segs.push(x); });
-  const roadRow = r => { const on = r.segs.filter(x => x.on).length, miles = r.segs.reduce((a, x) => a + x.miles, 0);
+  const lfm = N.lfm, groups = {}; R.segs.forEach(x => { const g = groups[planIsAdded(x) ? "added" : x.cat] ||= new Map(); let r = g.get(x.key); if (!r) g.set(x.key, r = { key: x.key, road: x.road, ref: x.ref, lf: x.lf, cat: x.cat, segs: [] }); r.segs.push(x); });
+  const roadRow = (r, added) => { const on = r.segs.filter(x => x.on).length, miles = r.segs.reduce((a, x) => a + x.miles, 0);
+    if (added) return `<div class="pl-road pl-added"><label class="pl-rl"><input type="checkbox" data-road="${esc(r.key)}" ${on === r.segs.length ? "checked" : ""} ${on && on < r.segs.length ? 'data-mixed="1"' : ""}><span class="pl-rn"><b>${esc(r.road)}</b><span class="cs-t">${r.ref ? `<span class="rtag ${r.cat === "state" ? "st" : ""}">${esc(r.ref)}</span>` : ""}<span class="rtag">${esc(planTag(r.segs[0]))}</span>${r.segs.length > 1 ? `<span class="rtag">${r.segs.length} segments</span>` : ""}</span></span><span class="pl-mi">${mi(miles)}</span></label><button type="button" class="linkbtn pl-rm" data-rm="${esc(r.key)}" aria-label="Remove ${esc(r.road)}">Remove</button></div>`;
     return `<label class="pl-road"><input type="checkbox" data-road="${esc(r.key)}" ${on === r.segs.length ? "checked" : ""} ${on && on < r.segs.length ? 'data-mixed="1"' : ""}><span class="pl-rn"><b>${esc(r.road)}</b><span class="cs-t">${r.ref ? `<span class="rtag ${r.cat === "state" ? "st" : ""}">${esc(r.ref)}</span>` : ""}${r.lf ? `<span class="rtag lf">Liquid Fuels</span>` : ""}${r.segs.length > 1 ? `<span class="rtag">${r.segs.length} segments</span>` : ""}</span></span><span class="pl-mi">${mi(miles)}</span></label>`; };
-  const catBox = cat => { const g = groups[cat]; if (!g) return ""; const rows = [...g.values()].sort((p, q) => p.road.localeCompare(q.road)), on = rows.reduce((a, r) => a + r.segs.filter(x => x.on).length, 0), tot = rows.reduce((a, r) => a + r.segs.length, 0), miles = rows.reduce((a, r) => a + r.segs.reduce((b, x) => b + x.miles, 0), 0);
-    const hint = { local: "Ticked by default.", state: "PennDOT maintains these. Unticked by default.", private: "In PennDOT records with no owner and no route number. Unticked by default.", osm: "On OpenStreetMap but not in PennDOT records. Unticked by default." }[cat];
-    return `<details class="pl-cat" ${PLAN.cat[cat] ? "open" : ""} data-cat="${cat}"><summary><b>${PLAN_CAT[cat]}</b> <span class="muted">${on} of ${tot} segments, ${mi(miles)} mi</span></summary>
+  const catBox = cat => { const g = groups[cat]; if (!g) return cat === "added" && lfm ? `<div class="pl-cat pl-empty small muted">Roads you added show here.</div>` : ""; const rows = [...g.values()].sort((p, q) => p.road.localeCompare(q.road)), on = rows.reduce((a, r) => a + r.segs.filter(x => x.on).length, 0), tot = rows.reduce((a, r) => a + r.segs.length, 0), miles = rows.reduce((a, r) => a + r.segs.reduce((b, x) => b + x.miles, 0), 0);
+    if (cat === "added") return `<details class="pl-cat" ${PLAN.cat.added ? "open" : ""} data-cat="added"><summary><b>Roads you added</b> <span class="muted">${on} of ${tot} segments, ${mi(miles)} mi</span></summary>
+      <div class="pl-roads">${rows.map(r => roadRow(r, true)).join("")}</div></details>`;
+    const hint = { local: lfm ? "PennDOT's Liquid Fuels list for this municipality. All are ticked. Untick any road you won't rate." : "Ticked by default.", state: "PennDOT maintains these. Unticked by default.", private: "In PennDOT records with no owner and no route number. Unticked by default.", osm: "On OpenStreetMap but not in PennDOT records. Unticked by default." }[cat];
+    return `<details class="pl-cat" ${PLAN.cat[cat] ? "open" : ""} data-cat="${cat}"><summary><b>${cat === "local" && lfm ? "Liquid Fuels roads (PennDOT)" : PLAN_CAT[cat]}</b> <span class="muted">${on} of ${tot} segments, ${mi(miles)} mi</span></summary>
       <div class="pl-cat-a small muted">${hint} <button type="button" class="linkbtn" data-all="${cat}">Tick all</button> <button type="button" class="linkbtn" data-none="${cat}">Untick all</button></div>
-      <div class="pl-roads">${rows.map(roadRow).join("")}</div></details>`; };
+      <div class="pl-roads">${rows.map(r => roadRow(r, false)).join("")}</div></details>`; };
   const segName = id => R.segs.find(x => x.id === id);
   const dayCard = d => { const open = PLAN.openDay[d.n];
     return `<div class="pl-day" style="--dc:${dayCol(d.n)}"><button type="button" class="pl-dh" data-day="${d.n}" aria-expanded="${open ? "true" : "false"}"><span class="pl-sw"></span><b>Day ${d.n}</b><span>${mi(d.miles)} mi · about ${fmtH(d.hours)} · ${plural(d.n2 ?? d.order.length, "segment")}</span><span class="pl-chev" aria-hidden="true">${open ? "&#9652;" : "&#9662;"}</span></button>
@@ -291,9 +316,12 @@ function rRoute() {
   <div class="split plan-split">
     <div class="stack">
       <div class="card"><h3>Roads to rate</h3>
-        <div class="statrow"><div><b>${mi(N.miles)}</b><span>miles to rate</span></div><div><b>${N.segs}</b><span>segments</span></div><div><b>${mi(N.lf)}</b><span>Liquid Fuels miles</span></div></div>
-        ${N.dup ? `<p class="small note" style="margin:8px 0">${plural(N.dup, "ticked segment")} ${N.dup === 1 ? "is" : "are"} on streets your project already had, so ${N.dup === 1 ? "it was" : "they were"} not added to the rating list again. The drive days still include ${N.dup === 1 ? "it" : "them"}.</p>` : ""}<p class="small muted" style="margin:8px 0">${N.stateOut ? `${mi(N.stateOut)} mi of state roads left out. ` : ""}${N.other ? `${mi(N.other)} mi of private or unconfirmed roads left out. ` : ""}Road data: ${esc(R.source)}.</p>
-        ${["local", "state", "private", "osm"].map(catBox).join("")}
+        ${isPA() && !lfm ? `<div class="note cov-err" role="alert" style="margin-bottom:10px"><b>PennDOT's Liquid Fuels list could not be loaded.</b> This list comes from OpenStreetMap for now, so it may include roads the municipality doesn't own. <button type="button" class="btn sec sm" id="plRetryPD">Try PennDOT again</button></div>` : ""}
+        ${lfm ? `<div class="statrow"><div><b>${mi(N.lf)}</b><span>Liquid Fuels miles</span></div><div><b>${mi(N.added)}</b><span>miles you added</span></div><div><b>${N.segs}</b><span>segments</span></div></div>`
+          : `<div class="statrow"><div><b>${mi(N.miles)}</b><span>miles to rate</span></div><div><b>${N.segs}</b><span>segments</span></div><div><b>${mi(N.lf)}</b><span>Liquid Fuels miles</span></div></div>`}
+        ${N.dup ? `<p class="small note" style="margin:8px 0">${plural(N.dup, "ticked segment")} ${N.dup === 1 ? "is" : "are"} on streets your project already had, so ${N.dup === 1 ? "it was" : "they were"} not added to the rating list again. The drive days still include ${N.dup === 1 ? "it" : "them"}.</p>` : ""}<p class="small muted" style="margin:8px 0">${lfm ? `${mi(N.miles)} mi to rate in total. ` : ""}${N.stateOut ? `${mi(N.stateOut)} mi of state roads left out. ` : ""}${N.other ? `${mi(N.other)} mi of ${lfm ? "other roads not on the Liquid Fuels list" : "private or unconfirmed roads"} left out. ` : ""}Road data: ${esc(R.source)}.</p>
+        ${(lfm ? ["local", "added"] : ["local", "state", "private", "osm", "added"]).map(catBox).join("")}
+        ${planAddHTML(R, lfm)}
         <button type="button" class="linkbtn" id="plRebuild" style="margin-top:8px">Rebuild from the latest road data</button>
       </div>
       <div class="card"><h3>Drive days</h3>
@@ -316,10 +344,7 @@ function rRoute() {
       </div>
       <div class="card"><h3>Proposal numbers</h3>
         <table class="pl-num"><tbody>
-          <tr><th>Local road miles</th><td>${mi(N.local)}</td></tr>
-          <tr><th>State road miles left out</th><td>${mi(N.stateOut)}</td></tr>
-          ${N.stateIn ? `<tr><th>State road miles included</th><td>${mi(N.stateIn)}</td></tr>` : ""}
-          <tr><th>Liquid Fuels miles</th><td>${mi(N.lf)}</td></tr>
+          ${planNumRows(N).map(([k, v]) => `<tr><th>${esc(k)}</th><td>${mi(v)}</td></tr>`).join("")}
           <tr><th>Drive days</th><td>${N.days}</td></tr>
           <tr><th>Estimated field hours</th><td>${N.field}</td></tr>
         </tbody></table>
@@ -329,11 +354,51 @@ function rRoute() {
         <div class="row"><button type="button" class="btn sec" id="plPlanPdf" ${D ? "" : "disabled"}>Project plan for the governing body (PDF)</button></div>
       </div>
     </div>
-    <div class="stack"><div class="card pl-mapcard"><div id="planMap" class="plan-map" role="region" aria-label="Map of the drive days"></div>
-      <div class="small muted pl-legend">${D ? D.days.map(d => `<span><i style="background:${dayCol(d.n)}"></i>Day ${d.n}</span>`).join("") : ""}<span><i class="off"></i>Not rated</span><span><i class="st"></i>Start</span></div></div></div>
+    <div class="stack"><div class="card pl-mapcard">${PLAN.draw ? `<div class="pl-drawbar" role="status"><div><b>Drawing ${esc(PLAN.draw.name)}</b><span class="small" id="plDrawInfo">${planDrawInfo()}</span></div>
+        <div class="row"><button type="button" class="btn sec sm" id="plDrawUndo" ${PLAN.draw.pts.length ? "" : "disabled"}>Undo last point</button><button type="button" class="btn teal sm" id="plDrawDone" ${PLAN.draw.pts.length > 1 ? "" : "disabled"}>Done</button><button type="button" class="linkbtn" id="plDrawCancel">Cancel</button></div></div>` : ""}<div id="planMap" class="plan-map" role="region" aria-label="Map of the drive days"></div>
+      <div class="small muted pl-legend">${D ? D.days.map(d => `<span><i style="background:${dayCol(d.n)}"></i>Day ${d.n}</span>`).join("") : ""}<span><i class="off"></i>Not rated</span>${lfm ? `<span><i class="faint"></i>Not on the Liquid Fuels list</span>` : ""}<span><i class="st"></i>Start</span></div></div></div>
   </div>
   ${stepFoot("plan")}`;
   planBind(); planMap();
+}
+function planTag(x) { return x.cat === "hand" ? "Added by hand" : x.cat === "state" ? "State" : x.cat === "nolf" ? "Not on Liquid Fuels list" : x.cat === "private" ? "Private or unowned" : x.cat === "osm" ? "OpenStreetMap only" : "Local"; }
+// Roads in the data that are not on the Liquid Fuels list, one row per road.
+function planCandidates(R) {
+  const g = new Map(); R.segs.forEach(x => { if (x.cat === "local" || planIsAdded(x)) return; let r = g.get(x.key); if (!r) g.set(x.key, r = { key: x.key, road: x.road, ref: x.ref, cat: x.cat, miles: 0, n: 0 }); r.miles += x.miles; r.n++; });
+  return [...g.values()].sort((p, q) => p.road.localeCompare(q.road) || q.miles - p.miles);
+}
+function planAddHTML(R, lfm) {
+  const cand = lfm ? planCandidates(R) : [], tcls = { state: "st", nolf: "nlf", private: "pvt", osm: "osm" };
+  return `<div class="pl-add"><h4>Add a road</h4><p class="small muted">Is a road missing because the map is not up to date? Add it here and it is planned and rated like the others.</p>
+    ${lfm ? `<details class="pl-addsec" data-sec="pick" ${PLAN.addOpen.pick ? "open" : ""}><summary>Add a road from the map data</summary>
+      <p class="small muted">Roads that PennDOT or OpenStreetMap know about but that are not on the Liquid Fuels list. Tap one to add it.</p>
+      <input type="search" id="plAddQ" class="pl-addq" placeholder="Search by road name" aria-label="Search roads to add" autocomplete="off" value="${esc(PLAN.addQ)}">
+      <div class="pl-pick">${cand.map(c => `<button type="button" class="pl-pk" data-add="${esc(c.key)}" data-q="${esc((c.road + " " + (c.ref || "")).toLowerCase())}"><span class="pl-pn"><b>${esc(c.road)}</b><span class="cs-t">${c.ref ? `<span class="rtag ${c.cat === "state" ? "st" : ""}">${esc(c.ref)}</span>` : ""}<span class="rtag ${tcls[c.cat] || ""}">${esc(planTag(c))}</span></span></span><span class="pl-mi">${mi(c.miles)} mi</span><span class="pl-plus" aria-hidden="true">Add</span></button>`).join("")}</div>
+      <p class="small muted pl-none" ${cand.length ? "hidden" : ""}>${cand.length ? "No road matches that name." : "There are no other roads in the map data."}</p></details>` : ""}
+    <details class="pl-addsec" data-sec="draw" ${PLAN.addOpen.draw || PLAN.draw ? "open" : ""}><summary>Road not on the map</summary>
+      <p class="small muted">Type the road name, then tap points along the road on the map, in order from one end to the other. Tap Done at the end. The miles come from the line you draw.</p>
+      <label class="f">Road name<input id="plDrawName" value="${esc(PLAN.draw ? PLAN.draw.name : PLAN.drawName)}" placeholder="e.g. Orchard Lane" autocomplete="off" ${PLAN.draw ? "disabled" : ""}></label>
+      <button type="button" class="btn teal" id="plDrawGo" ${PLAN.draw ? "disabled" : ""}>${PLAN.draw ? "Drawing on the map now" : "Draw it on the map"}</button></details></div>`;
+}
+function planLineM(pts) { let m = 0; for (let i = 1; i < pts.length; i++) m += llDist(pts[i - 1], pts[i]); return m; }
+function planDrawInfo() { const d = PLAN.draw; if (!d) return ""; return d.pts.length ? `${plural(d.pts.length, "point")} · ${mi(planLineM(d.pts) / 1609.344)} mi` : "Tap the map at the start of the road."; }
+function planDrawShow() {
+  const m = PLAN.map, d = PLAN.draw; if (!m) return;
+  if (PLAN.drawLayer) { try { PLAN.drawLayer.remove(); } catch (e) {} PLAN.drawLayer = null; }
+  if (!d) return;
+  const g = PLAN.drawLayer = L.layerGroup().addTo(m);
+  if (d.pts.length > 1) L.polyline(d.pts, { color: "#0A2B50", weight: 5, opacity: .9, dashArray: "8 6", interactive: false }).addTo(g);
+  d.pts.forEach((p, i) => L.circleMarker(p, { radius: i === d.pts.length - 1 ? 7 : 5, color: "#fff", weight: 2, fillColor: "#0A2B50", fillOpacity: 1, interactive: false }).addTo(g));
+  const inf = $("#plDrawInfo"); if (inf) inf.textContent = planDrawInfo();
+  const u = $("#plDrawUndo"), dn = $("#plDrawDone"); if (u) u.disabled = !d.pts.length; if (dn) dn.disabled = d.pts.length < 2;
+}
+function planDrawDone() {
+  const R = S.route, d = PLAN.draw; if (!d || d.pts.length < 2) return;
+  const base = "ADD-" + plSlug(d.name); let n = 1; while (R.segs.some(x => x.id === `${base}-${String(n).padStart(2, "0")}`)) n++;
+  const id = `${base}-${String(n).padStart(2, "0")}`, geo = d.pts.map(p => [Math.round(p[0] * 1e6) / 1e6, Math.round(p[1] * 1e6) / 1e6]);
+  R.segs.push({ id, road: d.name, ref: "", cat: "hand", lf: null, src: "Added by hand", limits: "Drawn on the map", miles: Math.max(0.01, Math.round(planLineM(geo) / 1609.344 * 100) / 100), geo, key: `hand|${d.name}|${id}`, on: true, added: true });
+  PLAN.draw = null; PLAN.drawName = ""; PLAN.cat.added = true; PLAN.mIx = null; planSync();
+  toast(`${d.name} added to Roads you added`);
 }
 function planBind() {
   const R = S.route, re = () => { PLAN.dk = null; planShare(); persist(); const y = window.scrollY; rRoute(); window.scrollTo(0, y); };
@@ -341,7 +406,20 @@ function planBind() {
   $$("input[data-mixed]").forEach(i => i.indeterminate = true);
   $$("[data-road]").forEach(i => i.onchange = () => { R.segs.forEach(x => { if (x.key === i.dataset.road) x.on = i.checked; }); planSync(); re(); });
   $$("[data-all],[data-none]").forEach(b => b.onclick = () => { const cat = b.dataset.all || b.dataset.none, v = !!b.dataset.all; R.segs.forEach(x => { if (x.cat === cat) x.on = v; }); planSync(); re(); });
-  $("#plRebuild").onclick = () => confirmBox("Get the latest road data and rebuild the street segments? Ticks are kept for segments that still exist. Streets moved between days go back to the suggested days.", async () => { S.coverage = null; S.route.segs.length && (PLAN.keep = true); await planGetRoads(); }, { okText: "Rebuild" });
+  $$("[data-sec]").forEach(d => d.ontoggle = () => { PLAN.addOpen[d.dataset.sec] = d.open; });
+  $$("[data-add]").forEach(b => b.onclick = () => { let name = ""; R.segs.forEach(x => { if (x.key === b.dataset.add) { x.on = true; x.added = true; name = x.road; } }); PLAN.cat.added = true; PLAN.addQ = ""; PLAN.mIx = null; planSync(); toast(`${name} added to Roads you added`); re(); });
+  $$("[data-rm]").forEach(b => b.onclick = () => { const k = b.dataset.rm, x0 = R.segs.find(x => x.key === k);
+    R.segs = R.segs.filter(x => !(x.key === k && x.cat === "hand")); R.segs.forEach(x => { if (x.key === k) { x.on = false; delete x.added; } });
+    PLAN.mIx = null; planSync(); toast(`${x0 ? x0.road : "Road"} removed`); re(); });
+  const q = $("#plAddQ"); if (q) { const f = () => { PLAN.addQ = q.value; const t = q.value.trim().toLowerCase(); let n = 0; $$(".pl-pk").forEach(b => { const ok = !t || b.dataset.q.includes(t); b.hidden = !ok; if (ok) n++; }); const no = $(".pl-none"); if (no && $$(".pl-pk").length) no.hidden = !!n; }; q.oninput = f; if (PLAN.addQ) f(); }
+  const dg = $("#plDrawGo"); if (dg) dg.onclick = () => { const nm = $("#plDrawName").value.trim(); if (!nm) { toast("Type the road name first"); $("#plDrawName").focus(); return; }
+    PLAN.draw = { name: nm, pts: [] }; PLAN.drawView = null; PLAN.pickStart = false; re(); const mb = $(".pl-mapcard"); if (mb) mb.scrollIntoView({ block: "start", behavior: "smooth" }); toast(`Tap the map along ${nm}`); };
+  const dn = $("#plDrawName"); if (dn) dn.oninput = () => { PLAN.drawName = dn.value; };
+  const du = $("#plDrawUndo"); if (du) du.onclick = () => { PLAN.draw.pts.pop(); planDrawShow(); };
+  const dd = $("#plDrawDone"); if (dd) dd.onclick = () => { planDrawDone(); re(); };
+  const dc = $("#plDrawCancel"); if (dc) dc.onclick = () => { PLAN.draw = null; re(); };
+  const rp = $("#plRetryPD"); if (rp) rp.onclick = async () => { S.coverage = null; await planGetRoads(); };
+  $("#plRebuild").onclick = () => confirmBox("Get the latest road data and rebuild the street segments? Ticks are kept for segments that still exist, and the roads you added stay in the plan. Streets moved between days go back to the suggested days.", async () => { S.coverage = null; S.route.segs.length && (PLAN.keep = true); await planGetRoads(); }, { okText: "Rebuild" });
   $$("[data-mode]").forEach(b => b.onclick = () => { R.mode = b.dataset.mode; R.fixed = {}; re(); });
   const nd = $("#plDays"); if (nd) nd.onchange = () => { const v = Math.round(+nd.value); if (v >= 1 && v <= 60) { R.days = v; R.fixed = {}; re(); } };
   $$("[data-a]").forEach(i => i.onchange = () => { const v = +i.value; if (Number.isFinite(v) && v >= +i.min && v <= +i.max) { R.a = { ...(R.a || {}), [i.dataset.a]: v }; re(); } else i.value = planA()[i.dataset.a]; });
@@ -361,27 +439,32 @@ function planBind() {
 }
 function planMap() {
   const box = $("#planMap"); if (!box || !window.L) return;
-  if (PLAN.map) { try { PLAN.map.remove(); } catch (e) {} PLAN.map = null; }
+  if (PLAN.map) { try { PLAN.map.stop(); PLAN.map.off(); PLAN.map.remove(); } catch (e) {} PLAN.map = null; }
   const R = S.route, D = planDaysCached(), m = PLAN.map = L.map(box, { zoomSnap: 0.25, scrollWheelZoom: false, tap: true });
   L.tileLayer(TILE_URL, { maxZoom: 19, attribution: TILE_ATTR }).addTo(m);
   const bnd = areaBoundary(); if (bnd) bnd.forEach(poly => L.polygon(poly, { color: "#0A2B50", weight: 2, dashArray: "2 6", fill: false, interactive: false }).addTo(m));
-  const hl = PLAN.hl;
+  const hl = PLAN.hl, lfm = planLFMode(R);
   R.segs.forEach(x => { const d = D?.day[x.id];
+    if (!x.on && lfm && x.cat !== "local") { L.polyline(x.geo, { color: "#9aa5b1", weight: 2, opacity: .45, interactive: false }).addTo(m); return; }
     if (!x.on) { L.polyline(x.geo, { color: "#7b8794", weight: 2.5, opacity: .7, dashArray: "4 5" }).bindTooltip(`${esc(x.road)} (not rated)`, { sticky: true }).addTo(m); return; }
     L.polyline(x.geo, { color: dayCol(d || 1), weight: hl && hl !== d ? 3 : 5, opacity: hl && hl !== d ? .5 : .95 }).bindTooltip(`Day ${d}: ${esc(x.road)}, ${esc(x.limits)}`, { sticky: true }).addTo(m); });
   const st = D?.start || planStart();
   if (st) L.marker([st.lat, st.lon], { title: "Start and finish", icon: L.divIcon({ className: "pl-star", html: "<span>S</span>", iconSize: [26, 26] }) }).bindTooltip(`Start and finish: ${esc(st.label)}`).addTo(m);
   const pts = R.segs.filter(x => !hl || D?.day[x.id] === hl).flatMap(x => x.geo);
-  if (bnd && !hl) { const bx = bndBox(bnd); m.fitBounds([[bx.s, bx.w], [bx.n, bx.e]], { padding: [10, 10] }); } else if (pts.length) m.fitBounds(L.latLngBounds(pts).pad(0.1));
-  m.on("click", e => { if (!PLAN.pickStart) return; PLAN.pickStart = false; R.start = { lat: Math.round(e.latlng.lat * 1e6) / 1e6, lon: Math.round(e.latlng.lng * 1e6) / 1e6, label: "Point picked on the map", src: "map" }; PLAN.dk = null; planShare(); persist(); const y = window.scrollY; rRoute(); window.scrollTo(0, y); toast("Start point set"); });
-  setTimeout(() => m.invalidateSize(), 60);
+  if (PLAN.draw && PLAN.drawView) { m.setView(PLAN.drawView.c, PLAN.drawView.z, { animate: false }); }
+  else if (bnd && !hl) { const bx = bndBox(bnd); m.fitBounds([[bx.s, bx.w], [bx.n, bx.e]], { padding: [10, 10], animate: false }); } else if (pts.length) m.fitBounds(L.latLngBounds(pts).pad(0.1), { animate: false });
+  if (PLAN.draw) { box.classList.add("picking"); planDrawShow(); }
+  m.on("click", e => { if (PLAN.draw) { PLAN.draw.pts.push([e.latlng.lat, e.latlng.lng]); planDrawShow(); return; } if (!PLAN.pickStart) return; PLAN.pickStart = false; R.start = { lat: Math.round(e.latlng.lat * 1e6) / 1e6, lon: Math.round(e.latlng.lng * 1e6) / 1e6, label: "Point picked on the map", src: "map" }; PLAN.dk = null; planShare(); persist(); const y = window.scrollY; rRoute(); window.scrollTo(0, y); toast("Start point set"); });
+  m.on("moveend", () => { if (PLAN.draw) PLAN.drawView = { c: m.getCenter(), z: m.getZoom() }; });
+  setTimeout(() => { if (PLAN.map === m) m.invalidateSize(); }, 60);
 }
 
 /* ---------- 4. match drives to planned streets after the fact ---------- */
 function planIndex() {
   const R = S.route; if (!R?.segs?.length) return null;
-  if (PLAN.mIx && PLAN.mIx.built === R.built) return PLAN.mIx.ix;
-  const ix = RRM.prep(R.segs.map(x => ({ id: x.id, geo: x.geo }))); PLAN.mIx = { built: R.built, ix }; return ix;
+  const key = R.built + "#" + R.segs.length + "#" + R.segs.filter(planIsAdded).map(x => x.id).join(",");
+  if (PLAN.mIx && PLAN.mIx.key === key) return PLAN.mIx.ix;
+  const ix = RRM.prep(R.segs.map(x => ({ id: x.id, geo: x.geo }))); PLAN.mIx = { key, ix }; return ix;
 }
 function planMatchDrives(quiet) {
   const ix = planIndex(); if (!ix) { if (!quiet) toast("Plan the drives first, so there are mapped streets to match"); return 0; }
@@ -447,7 +530,7 @@ async function planSheetsBlob() {
     const mw = W - 2 * MX, mh = 300; doc.addImage(planMapPNG(d.n, 1200, Math.round(1200 * mh / mw)), "PNG", MX, 84, mw, mh); doc.setDrawColor(...LINE); doc.setLineWidth(.6); doc.rect(MX, 84, mw, mh);
     doc.autoTable({ startY: 84 + mh + 10, margin: { left: MX, right: MX, top: 40, bottom: 40 },
       head: [["", "#", "Street", "From and to", "Route", "Miles", "Video time"]],
-      body: d.order.map((id, i) => { const x = R.segs.find(z => z.id === id); return ["", String(i + 1), pt(x.road), pt(x.limits), pt(x.ref || ""), mi(x.miles), ""]; }),
+      body: d.order.map((id, i) => { const x = R.segs.find(z => z.id === id); return ["", String(i + 1), pt(x.road), pt(x.limits), pt(x.ref || (planIsAdded(x) ? "Added" : "")), mi(x.miles), ""]; }),
       styles: { font: "Lato", fontSize: 8.6, textColor: INK, cellPadding: 3.2, lineColor: LINE, lineWidth: { bottom: .5 }, valign: "middle" },
       headStyles: { font: "Lato", fontStyle: "bold", fillColor: NAVY, textColor: 255, fontSize: 8 },
       columnStyles: { 0: { cellWidth: 18 }, 1: { cellWidth: 20, halign: "right" }, 2: { cellWidth: 130, fontStyle: "bold" }, 4: { cellWidth: 46 }, 5: { cellWidth: 36, halign: "right" }, 6: { cellWidth: 58 } },
@@ -474,7 +557,7 @@ async function planProjectBlob() {
   const mw = colW, mh = 200; doc.addImage(planMapPNG(0, 900, Math.round(900 * mh / mw)), "PNG", MX + colW + 16, y, mw, mh); doc.setDrawColor(...LINE); doc.rect(MX + colW + 16, y, mw, mh);
   h("Road miles", MX, y + 10);
   doc.autoTable({ startY: y + 16, margin: { left: MX, right: W - MX - colW }, theme: "plain", styles: { font: "Lato", fontSize: 8.6, cellPadding: 2.2, textColor: INK }, columnStyles: { 1: { halign: "right", fontStyle: "bold" } },
-    body: [["Local road miles to rate", mi(N.local)], ...(N.stateIn ? [["State road miles included", mi(N.stateIn)]] : []), ["State road miles left out (PennDOT maintains)", mi(N.stateOut)], ["Liquid Fuels miles", mi(N.lf)], ["Street segments", String(N.segs)], ["Drive days", String(N.days)], ["Estimated field hours", String(N.field)], ...(N.rateHrs ? [["Rating hours", String(N.rateHrs)]] : []), ...(N.fee != null ? [["Estimated fee", `${planMoney(N.fee)} (${planMoney(N.price)} a mile)`]] : [])] });
+    body: [...planNumRows(N).map(([k, v]) => [k === "State road miles left out" ? "State road miles left out (PennDOT maintains)" : k === "Local road miles" ? "Local road miles to rate" : k, mi(v)]), ["Street segments", String(N.segs)], ["Drive days", String(N.days)], ["Estimated field hours", String(N.field)], ...(N.rateHrs ? [["Rating hours", String(N.rateHrs)]] : []), ...(N.fee != null ? [["Estimated fee", `${planMoney(N.fee)} (${planMoney(N.price)} a mile)`]] : [])] });
   y = Math.max(doc.lastAutoTable.finalY, y) + 10; y = Math.max(y, 112 + mh + 12);
   h("Schedule", MX, y); y += 4;
   doc.autoTable({ startY: y, margin: { left: MX, right: MX }, styles: { font: "Lato", fontSize: 8.2, cellPadding: 2.4, textColor: INK, lineColor: LINE, lineWidth: { bottom: .4 } }, headStyles: { font: "Lato", fontStyle: "bold", fillColor: NAVY, textColor: 255, fontSize: 7.8 },
@@ -520,7 +603,7 @@ function changeSummary(list = S.segments) {
 function changeXL() { const c = changeSummary(); return c && { ...c, rows: c.rows.map(r => ({ code: r.s.code, road: r.s.road, limits: segLimits(r.s), from: r.from, to: r.to, k: r.k })) }; }
 function planXL() {
   const N = planNumbers(); if (!N || !N.D) return null; const A = N.D.A, R = S.route;
-  const nums = [["Local road miles", N.local, "0.00"], ["State road miles left out", N.stateOut, "0.00"], ...(N.stateIn ? [["State road miles included", N.stateIn, "0.00"]] : []), ["Liquid Fuels miles", N.lf, "0.00"], ["Segments to rate", N.segs], ["Drive days", N.days], ["Estimated field hours", N.field, "0.0"],
+  const nums = [...planNumRows(N).map(([k, v]) => [k, v, "0.00"]), ["Segments to rate", N.segs], ["Drive days", N.days], ["Estimated field hours", N.field, "0.0"],
     ...(N.rateHrs ? [["Rating hours", N.rateHrs, "0.0"]] : []), ...(N.price ? [["Price per mile", N.price, "$#,##0.00"], ["Estimated fee", N.fee, "$#,##0"]] : [])];
   return { note: `Assumes ${A.mph} mph while rating, ${A.turnMin} min per segment for turns and ${A.setupMin} min a day to set up. Road data: ${R.source}.`, numbers: nums,
     days: N.D.days.map(d => ({ n: d.n, miles: d.miles, hours: d.hours, count: d.order.length, streets: [...new Set(d.order.map(id => R.segs.find(x => x.id === id)?.road).filter(Boolean))].join(", ") })) };

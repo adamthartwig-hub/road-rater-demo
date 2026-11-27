@@ -327,14 +327,16 @@ function sanitizeRoute(r) {
   if (!r || typeof r !== "object" || !Array.isArray(r.segs)) return null;
   const n = v => { v = Number(v); return Number.isFinite(v) ? v : null; }, str = v => (v == null ? "" : String(v));
   const pt = p => Array.isArray(p) && n(p[0]) != null && n(p[1]) != null && Math.abs(p[0]) <= 90 && Math.abs(p[1]) <= 180 ? [n(p[0]), n(p[1])] : null;
-  const segs = r.segs.map(x => ({ id: str(x.id), road: str(x.road), ref: str(x.ref), cat: ["local", "state", "private", "osm"].includes(x.cat) ? x.cat : "local", lf: x.lf == null ? null : !!x.lf, src: str(x.src),
-    limits: str(x.limits), miles: Math.max(0, n(x.miles) || 0), geo: (Array.isArray(x.geo) ? x.geo : []).map(pt).filter(Boolean), key: str(x.key), on: !!x.on })).filter(x => x.id && x.geo.length > 1);
+  const segs = r.segs.map(x => ({ id: str(x.id), road: str(x.road), ref: str(x.ref), cat: ["local", "state", "private", "osm", "nolf", "hand"].includes(x.cat) ? x.cat : "local", lf: x.lf == null ? null : !!x.lf, src: str(x.src),
+    limits: str(x.limits), miles: Math.max(0, n(x.miles) || 0), geo: (Array.isArray(x.geo) ? x.geo : []).map(pt).filter(Boolean), key: str(x.key), on: !!x.on, ...(x.added || x.cat === "hand" ? { added: true } : {}) })).filter(x => x.id && x.geo.length > 1);
   if (!segs.length) return null;
+  // Plans saved before the street list became the Liquid Fuels list: once, untick and hide the roads that are not on it.
+  if (!(n(r.v) >= 2) && segs.some(x => x.src === "PennDOT")) segs.forEach(x => { if (x.cat === "local" && x.lf === false) x.cat = "nolf"; if (x.cat !== "local" && !x.added) x.on = false; });
   const a = {}; for (const k of ["mph", "factor", "turnMin", "setupMin", "hours"]) if (r.a && n(r.a[k]) != null && n(r.a[k]) >= 0) a[k] = n(r.a[k]);
   const fixed = {}; if (r.fixed && typeof r.fixed === "object") for (const [k, v] of Object.entries(r.fixed)) if (n(v) >= 1) fixed[str(k)] = Math.round(n(v));
   const st = r.start && pt([r.start.lat, r.start.lon]) ? { lat: n(r.start.lat), lon: n(r.start.lon), label: str(r.start.label) || "Start point", src: str(r.start.src) } : null;
   const opt = v => v === "" || v == null || !Number.isFinite(Number(v)) ? "" : Math.max(0, Number(v));
-  return { v: 1, built: str(r.built), fetched: str(r.fetched), source: str(r.source).replace(/^Road data:\s*/i, ""), segs, start: st, mode: r.mode === "days" ? "days" : "auto", days: Math.max(1, Math.min(60, Math.round(n(r.days) || 3))), a, fixed, price: opt(r.price), rateHrs: opt(r.rateHrs) };
+  return { v: 2, built: str(r.built), fetched: str(r.fetched), source: str(r.source).replace(/^Road data:\s*/i, ""), segs, start: st, mode: r.mode === "days" ? "days" : "auto", days: Math.max(1, Math.min(60, Math.round(n(r.days) || 3))), a, fixed, price: opt(r.price), rateHrs: opt(r.rateHrs) };
 }
 // The municipal boundary from the map lookup, kept so the map can zoom to it offline.
 function sanitizeArea(a) {

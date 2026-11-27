@@ -74,7 +74,7 @@ function covFilter(C) { C = C || S.coverage; return ["all", "local", "state"].in
 const covUsesPD = C => !!(C?.pd && (C.pd.local?.length || C.pd.state?.length));
 // The main road list. With PennDOT records: PennDOT local and state roads. Without: OpenStreetMap, with state routes guessed from the route numbers.
 function covMainRoads(C) {
-  if (covUsesPD(C)) return [...(C.pd.local || []).map(w => ({ id: w.id, name: w.n || (w.t ? `Township Route ${w.t.slice(2)}` : "Unnamed local road"), ref: w.t, lf: !!w.lf, cat: w.pv ? "private" : "local", src: "PennDOT", own: !!w.own, p: w.p })),
+  if (covUsesPD(C)) return [...(C.pd.local || []).map(w => ({ id: w.id, name: w.n || (w.t ? `Township Route ${w.t.slice(2)}` : "Unnamed local road"), ref: w.t, lf: !!w.lf, cat: w.pv ? "private" : w.lf ? "local" : "nolf", src: "PennDOT", own: !!w.own, p: w.p })),
     ...(C.pd.state || []).map(w => ({ id: w.id, name: w.n || w.tr || w.sr || "State road", ref: w.sr, lf: null, cat: "state", src: "PennDOT", own: false, p: w.p }))];
   return (C.roads || []).filter(covCounts).map(w => ({ id: w.id, name: covStreetName(w), ref: w.r, lf: null, cat: isStateRoute(w) ? "state" : "local", src: "OpenStreetMap", own: false, p: w.p }));
 }
@@ -123,17 +123,21 @@ function covConfirm(C, bnd, lat0, lon0) {
 }
 function covCompute() {
   const C = S.coverage; if (!C || !C.boundary?.length || !(C.roads?.length || covUsesPD(C))) return null;
-  const f = covFilter(C), drives = S.drives || [], key = [C.fetched, C.roads?.length, f, drives.map(d => d.video + ":" + d.gps.length).join("|")].join("#");
+  const f = covFilter(C), drives = S.drives || [];
+  // roads the user added in the plan step (picked from the map data or drawn by hand) are expected too
+  const added = (S.route?.segs || []).filter(x => x.on && (x.added || x.cat === "hand") && x.geo?.length > 1 && f !== "state" && !(f === "all" && x.cat === "state"));
+  const key = [C.fetched, C.roads?.length, f, added.map(x => x.id).join(","), drives.map(d => d.video + ":" + d.gps.length).join("|")].join("#");
   if (COV.memo && COV.memo.key === key && COV.memo.C === C) return COV.memo.res;
   const bx = bndBox(C.boundary), lat0 = (bx.s + bx.n) / 2, lon0 = (bx.w + bx.e) / 2, idx = trackIndex(drives, lat0, lon0);
-  const pieces = [], streets = new Map(), M = { local: 0, state: 0, private: 0 }, D = { local: 0, state: 0, private: 0 };
+  const pieces = [], streets = new Map(), M = { local: 0, state: 0, private: 0, nolf: 0 }, D = { local: 0, state: 0, private: 0, nolf: 0 };
   let total = 0, driven = 0;
   for (const w of covMainRoads(C)) {
     for (const p of wayPieces(w.p)) {
       if (!w.own && !inBoundary(p.samples[1], C.boundary)) continue;
       const ok = p.samples.filter(idx.near).length >= 2, show = covShows(f, w.cat);
       M[w.cat] += p.m; if (ok) D[w.cat] += p.m;
-      if (w.cat === "private") continue;
+      // private lanes and local roads that are not on the Liquid Fuels list are information only
+      if (w.cat === "private" || w.cat === "nolf") continue;
       pieces.push({ line: p.line, ok, st: w.cat === "state", show, name: w.name, m: p.m, way: w.id });
       if (!show) continue;
       total += p.m; if (ok) driven += p.m;
@@ -142,6 +146,14 @@ function covCompute() {
       g.total += p.m; if (!ok) { g.missed += p.m; g.lines.push(p.line); }
     }
   }
+  for (const x of added) for (const p of wayPieces(x.geo)) {
+    const ok = p.samples.filter(idx.near).length >= 2, cat = x.cat === "state" ? "state" : "local";
+    pieces.push({ line: p.line, ok, st: cat === "state", show: true, name: x.road, m: p.m, way: x.id });
+    total += p.m; if (ok) driven += p.m;
+    const k = `${x.road}|${x.ref}|added`;
+    let g = streets.get(k); if (!g) streets.set(k, g = { name: x.road, ref: x.ref || "", lf: x.lf, src: x.src || "Added by hand", cat, total: 0, missed: 0, lines: [] });
+    g.total += p.m; if (!ok) { g.missed += p.m; g.lines.push(p.line); }
+  }
   let osmM = 0;
   if (C.roads?.length) for (const w of C.roads) if (covCounts(w)) for (const p of wayPieces(w.p)) if (inBoundary(p.samples[1], C.boundary)) osmM += p.m;
   const missed = [...streets.values()].filter(g => g.missed >= 40).sort((a, b) => b.missed - a.missed)
@@ -149,7 +161,7 @@ function covCompute() {
   const confirmAll = covConfirm(C, C.boundary, lat0, lon0), confirm = confirmAll ? confirmAll.filter(x => covShows(f, x.cat)) : null;
   const pd = covUsesPD(C);
   const res = { total: total / M_PER_MI, driven: driven / M_PER_MI, pct: total ? driven / total * 100 : 0, missed, pieces, filter: f, hideState: f === "local",
-    localMiles: M.local / M_PER_MI, stateMiles: M.state / M_PER_MI, localDriven: D.local / M_PER_MI, stateDriven: D.state / M_PER_MI, osmMiles: osmM / M_PER_MI, privateMiles: M.private / M_PER_MI,
+    localMiles: M.local / M_PER_MI, stateMiles: M.state / M_PER_MI, localDriven: D.local / M_PER_MI, stateDriven: D.state / M_PER_MI, osmMiles: osmM / M_PER_MI, privateMiles: M.private / M_PER_MI, nolfMiles: M.nolf / M_PER_MI, addedMiles: added.reduce((a, x) => a + (x.miles || 0), 0),
     main: pd ? "PennDOT" : "OpenStreetMap", pd, osm: !!C.roads?.length, pdErr: C.pdErr || "", osmErr: C.osmErr || "", confirm,
     place: C.place, fetched: C.fetched, attribution: covAttr(C), drivesUsed: drives.filter(d => d.gps.length).length };
   COV.memo = { key, C, res };
@@ -171,7 +183,7 @@ function covSummary() {
   const r = covCompute(); if (!r) return null;
   const strip = x => ({ name: x.name, ref: x.ref || "", lf: x.lf, src: x.src, cat: x.cat, state: x.cat === "state", missed: x.missed, total: x.total });
   return { line: covLine(r), total: r.total, driven: r.driven, pct: r.pct, notDriven: Math.max(0, r.total - r.driven), hideState: r.hideState, filter: r.filter, filterName: COV_FILTER_NAME[r.filter],
-    localMiles: r.localMiles, stateMiles: r.stateMiles, osmMiles: r.osmMiles, privateMiles: r.privateMiles || 0, main: r.main, pd: r.pd, osm: r.osm, pdErr: r.pdErr, osmErr: r.osmErr, note: covSourceNote(r),
+    localMiles: r.localMiles, stateMiles: r.stateMiles, osmMiles: r.osmMiles, privateMiles: r.privateMiles || 0, nolfMiles: r.nolfMiles || 0, addedMiles: r.addedMiles || 0, main: r.main, pd: r.pd, osm: r.osm, pdErr: r.pdErr, osmErr: r.osmErr, note: covSourceNote(r),
     place: r.place?.display || r.place?.name || "", fetched: r.fetched, attribution: r.attribution, missed: r.missed.map(strip),
     confirm: r.confirm ? r.confirm.map(x => ({ name: x.name, ref: x.ref, cat: x.cat, lf: x.lf, src: x.src, why: x.why, miles: x.miles, off: x.off })) : null };
 }
@@ -388,7 +400,7 @@ function covPanelHTML() {
       ${nConf > 8 ? `<button type="button" class="linkbtn" id="covAllConf">${showAllC ? "Show fewer" : `Show all ${nConf}`}</button>` : ""}` : ""}</div>` : ""}
     <div class="small muted" style="margin-top:10px">${esc(C.place?.display || C.place?.name || "")}. Fetched ${new Date(C.fetched).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" })}.</div>
     <div class="small muted">${esc(res.attribution)}</div>
-    ${res.pd || res.osm ? `<div class="small muted">Miles inside the boundary: ${res.pd ? `PennDOT local ${covMi(res.localMiles)}, PennDOT state ${covMi(res.stateMiles)}` : `local ${covMi(res.localMiles)}, state ${covMi(res.stateMiles)}`}${res.osm ? `, OpenStreetMap ${covMi(res.osmMiles)}` : ""}.${res.privateMiles >= 0.05 ? ` PennDOT also lists ${covMi(res.privateMiles)} mi of private or unowned roads, not counted.` : ""}</div>` : ""}
+    ${res.pd || res.osm ? `<div class="small muted">Miles inside the boundary: ${res.pd ? `PennDOT Liquid Fuels ${covMi(res.localMiles)}, PennDOT state ${covMi(res.stateMiles)}` : `local ${covMi(res.localMiles)}, state ${covMi(res.stateMiles)}`}${res.osm ? `, OpenStreetMap ${covMi(res.osmMiles)}` : ""}.${res.privateMiles >= 0.05 ? ` PennDOT also lists ${covMi(res.privateMiles)} mi of private or unowned roads, not counted.` : ""}${res.nolfMiles >= 0.05 ? ` Local roads not on the Liquid Fuels list (${covMi(res.nolfMiles)} mi) are not counted.` : ""}${res.addedMiles >= 0.01 ? ` Roads you added in the plan step (${covMi(res.addedMiles)} mi) are counted.` : ""}</div>` : ""}
     <div class="row" style="margin-top:8px"><button class="btn sec sm" id="covRefresh" ${COV.busy ? "disabled" : ""}>Refresh</button><button class="btn sec sm" id="covWrong">Wrong place?</button></div>`;
 }
 function covRefreshPanel() { const p = $("#covPanel"); if (p) { p.innerHTML = covPanelHTML(); covBindPanel(); } const b = $("#bCov"); if (b) { b.disabled = COV.busy; b.textContent = COV.busy ? "Checking..." : "Check coverage"; } const o = $("#bCovOver"); if (o && COV.busy) o.closest(".map-over").hidden = true; }
@@ -426,7 +438,7 @@ function covMountDraw(m) {
 function covMethodText(cv) {
   const place = cv.place || "the municipality";
   let t = `${cv.line}, counting ${cv.filterName}. A road counts as driven where it lies within about 50 ft of a drive GPS point. `;
-  if (cv.pd) t += `The road list comes from PennDOT records for ${place}${cv.osm ? ", checked against OpenStreetMap" : ""}. Inside the boundary PennDOT lists ${covMi(cv.localMiles)} miles of local roads and ${covMi(cv.stateMiles)} miles of state roads${cv.osm ? `, and OpenStreetMap shows ${covMi(cv.osmMiles)} miles of public roads` : ""}.${cv.privateMiles >= 0.05 ? ` PennDOT also lists ${covMi(cv.privateMiles)} miles of private or unowned roads with no township route number; these are not counted.` : ""}`;
+  if (cv.pd) t += `The road list comes from PennDOT records for ${place}${cv.osm ? ", checked against OpenStreetMap" : ""}. Inside the boundary PennDOT lists ${covMi(cv.localMiles)} miles of local roads on the Liquid Fuels list and ${covMi(cv.stateMiles)} miles of state roads${cv.osm ? `, and OpenStreetMap shows ${covMi(cv.osmMiles)} miles of public roads` : ""}.${cv.privateMiles >= 0.05 ? ` PennDOT also lists ${covMi(cv.privateMiles)} miles of private or unowned roads with no township route number; these are not counted.` : ""}${cv.nolfMiles >= 0.05 ? ` Local roads not on the Liquid Fuels list (${covMi(cv.nolfMiles)} miles) are not counted.` : ""}${cv.addedMiles >= 0.01 ? ` Roads added in the plan step (${covMi(cv.addedMiles)} miles) are counted.` : ""}`;
   else t += `Public roads come from OpenStreetMap for ${place}${cv.filter === "local" ? `, with state routes left out (${covMi(cv.stateMiles)} mi)` : ""}.${cv.pdErr ? " PennDOT road records couldn't be reached when the check ran, so state and local roads are told apart by their route numbers." : ""}`;
   if (cv.pd && cv.osmErr) t += " OpenStreetMap didn't answer when the check ran, so there is no Roads to confirm list.";
   return t;
