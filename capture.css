@@ -42,7 +42,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 .street b{font-size:20px}.street .lim{font-size:13px;color:#cfe1ee}.muted-l{color:#c7d3de}
 .ctrl{position:absolute;left:0;right:0;bottom:0;display:flex;gap:8px;padding:12px;padding-bottom:calc(12px + env(safe-area-inset-bottom));background:linear-gradient(rgba(0,0,0,0),rgba(0,0,0,.7))}
 .cbtn{flex:1;min-height:64px;border:0;border-radius:12px;background:rgba(255,255,255,.92);color:var(--navy);font-weight:900;font-size:16px;padding:8px}
-.cbtn:disabled{opacity:.4}
+.ctrl .cbtn:disabled{opacity:1;background:rgba(20,30,40,.72);color:rgba(255,255,255,.72);box-shadow:inset 0 0 0 1px rgba(255,255,255,.35)}
 .cbtn.rec-btn{background:#ff3b30;color:#fff}.cbtn.rec-btn.on{background:#fff;color:#c62828}
 .cbtn.flag{background:var(--amber);color:#1B2733;flex:.7}.cbtn.stop{background:rgba(255,255,255,.25);color:#fff;flex:.7}
 #bStreet{background:var(--teal);color:#fff;flex:1.4}
