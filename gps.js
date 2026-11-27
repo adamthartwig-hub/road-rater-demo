@@ -42,12 +42,17 @@ function importDrive(raw) {
     let s = (m.id && S.segments.find(x => x.id === m.id)) || (m.code && S.segments.find(x => x.code && x.code === m.code))
       || S.segments.find(x => normRoad(x.road) === normRoad(road) && lim && x.limits.toLowerCase() === lim.toLowerCase());
     if (!s) { const c = S.segments.filter(x => normRoad(x.road) === normRoad(road)); if (c.length === 1 && !lim) s = c[0]; else s = c.find(x => !x.video && !lim); }
-    if (!s) { s = { id: uid(), code: nextCode(), road, limits: lim, video: "", vtime: "", distress: "", notes: "", nr: false, miles: 0, surface: "asphalt", cls: "Local", importance: 1, r: null, photos: [] }; S.segments.push(s); added++; } else linked++;
+    let fromPlan = false;
+    if (!s && m.code && S.route) { const x = S.route.segs.find(z => z.id === m.code); if (x) { s = planSeg(x); S.segments.push(s); added++; fromPlan = true; } }
+    if (!s) { s = { id: uid(), code: nextCode(), road, limits: lim, video: "", vtime: "", distress: "", notes: "", nr: false, miles: 0, surface: "asphalt", cls: "Local", importance: 1, r: null, photos: [] }; S.segments.push(s); added++; } else if (!fromPlan) linked++;
     s.video = d.video; s.cs = Math.round((+m.start || 0) * 10) / 10; s.ce = m.end != null ? Math.round(+m.end * 10) / 10 : null;
     s.vtime = `${fmtClipTime(s.cs)}-${s.ce != null ? fmtClipTime(s.ce) : "end"}`;
+    if (m.auto) s.auto = true; else delete s.auto;
     const tr = segTrack(s); if (tr && !(+s.miles > 0)) s.miles = Math.round(gpsMiles(tr) * 100) / 100;
   }
   const tags = importDriveAssets(raw, d);
+  // With a plan, the GPS also finds planned streets that weren't marked on the phone.
+  if (S.route && d.gps.length > 4 && typeof planMatchDrives === "function") planMatchDrives(true);
   persist();
   if (typeof MAP !== "undefined") MAP.fitKey = null;
   return { linked, added, tags, flags: d.flags.length, points: d.gps.length, video: d.video };
@@ -68,7 +73,7 @@ function phoneDriveFile(m) {
   const base = `${safe(m.muni)}-${dt.getFullYear()}-${p2(dt.getMonth() + 1)}-${p2(dt.getDate())}-${p2(dt.getHours())}${p2(dt.getMinutes())}`, r = x => Math.round(x * 10) / 10;
   const common = { type: "road-rater-drive", v: 1, municipality: m.muni, driver: m.driver, started: m.started, duration: r(m.duration || 0), practice: !!m.practice, gps: m.gps || [], flags: m.flags || [], assets: m.assets || [] };
   if (m.walk) return { ...common, walk: true, video: "", segments: [] };
-  return { ...common, video: `${base}.${m.ext}`, segments: (m.segs || []).map(x => ({ id: x.id || "", code: x.code || "", road: x.road, limits: x.limits || "", start: r(x.start), end: x.end == null ? r(m.duration || x.start) : r(x.end) })) };
+  return { ...common, video: `${base}.${m.ext}`, segments: (m.segs || []).map(x => ({ id: x.id || "", code: x.code || "", road: x.road, limits: x.limits || "", start: r(x.start), end: x.end == null ? r(m.duration || x.start) : r(x.end), ...(x.auto ? { auto: true } : {}) })) };
 }
 async function loadPhoneDrives() {
   const list = await phoneDrives();
@@ -160,7 +165,7 @@ function mapView(host, mode) {
     m.on("overlayadd overlayremove", e => { const k = Object.keys(groups).find(k => groups[k] === e.layer); if (k) MAP.vis[k] = e.type === "overlayadd"; });
     ctl.getContainer().setAttribute("aria-label", "Show or hide things on the map");
   }
-  if (cov.res) m.attributionControl.addAttribution(esc(COV_ATTR));
+  if (cov.res) m.attributionControl.addAttribution(esc(cov.res.attribution || COV_ATTR));
   // Where to look: never the regional default when there is a place or data.
   let target = null;
   if (cov.bounds) target = cov.bounds.pad(0.03);
@@ -184,7 +189,7 @@ function mapView(host, mode) {
   } else if (mode === "drives" && !gpsDrives.length) over("No drives on the map yet", "Load the drive files from the phone capture page. Each drive shows up here as a blue line.");
   else if (mode === "coverage" && !S.coverage && gpsDrives.length && COV.msg?.t === "err") over("Coverage check didn't work", COV.msg.retry ? "The road data service didn't answer. It may be busy. Wait a minute, then tap Try again." : esc(COV.msg.text), [null, "Try again", "bCovOver"], "mo-err");
   else if (mode === "coverage" && !S.coverage && gpsDrives.length) over("Ready to check coverage", "The app compares your drives with every public road in the municipality and marks the ones you missed in red.", [null, "Check coverage", "bCovOver"]);
-  else if (mode === "review" && !withTrack.length) over("No streets with GPS yet", "Streets show up here when they come from a drive with GPS. Ratings still count in the summary and the report.", ["drives", "Go to step 2: Add drives"]);
+  else if (mode === "review" && !withTrack.length) over("No streets with GPS yet", "Streets show up here when they come from a drive with GPS. Ratings still count in the summary and the report.", ["drives", "Go to step 3: Add drives"]);
   const co = $("#bCovOver", host); if (co) co.onclick = () => { const r = COV.msg?.t === "err" && COV.msg.retry; if (r) covLoadRoads(r); else covCheck(false); };
   const mo = $("#mapOver", host); if (mo && !mo.hidden) { const close = document.createElement("button"); close.type = "button"; close.className = "mo-x"; close.setAttribute("aria-label", "Hide this message"); close.textContent = "Hide"; close.onclick = () => { mo.hidden = true; }; mo.firstElementChild.appendChild(close); }
   COV.fit = false; COV.hl = null; if (mode === "coverage") covMountDraw(m);

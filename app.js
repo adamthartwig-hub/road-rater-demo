@@ -47,7 +47,7 @@ function blank() {
   return {
     project: { municipality: "", rater: "", season: "", notes: "", county: "", state: "Pennsylvania" },
     scale: SCALE, treatments: JSON.parse(JSON.stringify(DEFAULT_TREATMENTS)),
-    segments: [], questions: [], filming: [], drives: [], assets: [], coverage: null, area: null, steps: { reviewed: false, delivered: "" },
+    segments: [], questions: [], filming: [], drives: [], assets: [], coverage: null, area: null, route: null, steps: { reviewed: false, delivered: "" },
     plan: { budget: 400000, years: 5, escalation: 4, preserveShare: 30, decay: 0.25 },
     checks: [],
   };
@@ -111,7 +111,7 @@ function loadXL() {
 async function excelBlob(blankOnly) {
   const X = await loadXL();
   const src = blankOnly ? Object.assign(blank(), { project: { municipality: "", season: "", rater: "", notes: "" } }) : S;
-  const wb = RRX.build(src, X, { blankRows: blankOnly ? 150 : 25, coverage: blankOnly ? null : covSummary() });
+  const wb = RRX.build(src, X, { blankRows: blankOnly ? 150 : 25, coverage: blankOnly ? null : covSummary(), change: blankOnly ? null : changeXL(), plan: blankOnly ? null : planXL() });
   return new Blob([await wb.xlsx.writeBuffer()], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
 }
 async function exportExcel(blankOnly) {
@@ -139,6 +139,7 @@ async function importExcel(file) {
 /* ---------- header, steps and navigation ---------- */
 const STEPS = [
   { k: "muni", label: "Municipality" },
+  { k: "plan", label: "Plan drives" },
   { k: "drives", label: "Add drives" },
   { k: "rate", label: "Rate streets" },
   { k: "coverage", label: "Check coverage" },
@@ -154,7 +155,7 @@ const TOOLS = [
   { k: "rules", label: "How ratings work", sub: "The 1 to 5 scale and the rules behind each rating." },
 ];
 // Old tab names, kept so links, tests and saved positions still land somewhere sensible.
-const ALIAS = { setup: ["muni"], results: ["review", "summary"], plan: ["review", "plan"], map: ["review", "map"] };
+const ALIAS = { setup: ["muni"], results: ["review", "summary"], paving: ["review", "plan"], map: ["review", "map"] };
 const CHECK_SVG = `<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M4 10.5l4 4 8-9" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 const plural = (n, w, p) => `${n} ${n === 1 ? w : p || w + "s"}`;
 function hasProject() { return !!(S.project.municipality || S.segments.length || (S.drives || []).length); }
@@ -162,6 +163,7 @@ function stepIndex(k) { return STEPS.findIndex(s => s.k === k); }
 function stepInfo(k) {
   const n = S.segments.length, r = rated().length, nr = S.segments.filter(s => s.nr).length, dv = (S.drives || []).length;
   if (k === "muni") return { done: !!S.project.municipality, detail: S.area ? "Found on the map" : S.project.municipality ? "Name entered" : "Not started" };
+  if (k === "plan") { const R = S.route, on = R ? R.segs.filter(x => x.on) : []; return { done: on.length > 0, detail: R ? `${on.length} segments, ${mi(on.reduce((a, x) => a + x.miles, 0))} mi` : "Optional" }; }
   if (k === "drives") return { done: n > 0, detail: n ? `${dv ? plural(dv, "drive") + ", " : ""}${plural(n, "street")}` : "No drives yet" };
   if (k === "rate") return { done: n > 0 && r + nr >= n, partial: r > 0, detail: n ? `${r} of ${n} rated` : "Nothing to rate yet" };
   if (k === "coverage") { const c = covSummary(); return { done: !!c, detail: c ? `${Math.round(c.pct)}% driven` : "Optional" }; }
@@ -171,7 +173,7 @@ function stepInfo(k) {
 // The first step that still needs work, for "Continue" and after opening a file.
 function resumeStep() {
   if (!S.project.municipality) return "muni";
-  if (!S.segments.length) return "drives";
+  if (!S.segments.length) return S.area && !S.route ? "plan" : "drives";
   if (!stepInfo("rate").done) return "rate";
   return S.steps.delivered ? "deliver" : "review";
 }
@@ -275,7 +277,10 @@ function sanitize(d) {
       surface: ["asphalt", "concrete", "gravel"].includes(s.surface) ? s.surface : "asphalt",
       r: s.r ? { checks: s.r.checks && typeof s.r.checks === "object" ? Object.fromEntries(Object.entries(s.r.checks).filter(([, v]) => v === "typical" || v === "isolated")) : {},
         final: num(s.r.final, 1, 5), suggested: num(s.r.suggested, 1, 5), reason: str(s.r.reason), imported: !!s.r.imported, rater: str(s.r.rater), date: str(s.r.date),
-        video: s.r.video == null || s.r.video === "" ? null : Math.max(0, Math.round(Number(s.r.video) || 0)) } : null };
+        video: s.r.video == null || s.r.video === "" ? null : Math.max(0, Math.round(Number(s.r.video) || 0)) } : null,
+      // Planned segments (from the road data) and next year's survey
+      ...(s.pid ? { pid: str(s.pid) } : {}), ...(s.ref ? { ref: str(s.ref) } : {}), ...(s.lf != null ? { lf: !!s.lf } : {}), ...(s.src ? { src: str(s.src) } : {}), ...(s.auto ? { auto: true } : {}),
+      ...(s.prev && num(s.prev.final, 1, 5) ? { prev: { final: num(s.prev.final, 1, 5), season: str(s.prev.season), date: str(s.prev.date) } } : {}) };
   });
   d.treatments = d.treatments || {};
   for (const r of RATINGS) { const t = d.treatments[r] || {}, D = DEFAULT_TREATMENTS[r]; d.treatments[r] = { ...D, cond: str(t.cond || D.cond), desc: str(t.desc || D.desc), t: str(t.t || D.t), window: str(t.window || D.window), kind: D.kind, cost: Math.max(0, Number(t.cost ?? D.cost) || 0), after: num(t.after, 1, 5) || D.after }; }
@@ -287,6 +292,7 @@ function sanitize(d) {
   d.drives = (Array.isArray(d.drives) ? d.drives : []).map(sanitizeDrive);
   d.assets = (Array.isArray(d.assets) ? d.assets : []).map(sanitizeAsset);
   d.coverage = sanitizeCoverage(d.coverage);
+  d.route = sanitizeRoute(d.route);
   d.area = sanitizeArea(d.area);
   // Projects saved before the start screen have no area. Use the coverage boundary when there is one.
   if (!d.area && d.coverage && d.coverage.place?.kind !== "box") d.area = sanitizeArea({ ...d.coverage.place, boundary: d.coverage.boundary, fetched: d.coverage.fetched });
@@ -301,10 +307,34 @@ function sanitizeCoverage(c) {
   const pt = p => Array.isArray(p) && n(p[0]) != null && n(p[1]) != null && Math.abs(p[0]) <= 90 && Math.abs(p[1]) <= 180 ? [n(p[0]), n(p[1])] : null;
   const ring = r => (Array.isArray(r) ? r.map(pt).filter(Boolean) : []);
   const boundary = (Array.isArray(c.boundary) ? c.boundary : []).map(poly => (Array.isArray(poly) ? poly.map(ring).filter(r => r.length >= 3) : [])).filter(p => p.length);
-  const roads = (Array.isArray(c.roads) ? c.roads : []).map(w => ({ id: n(w.id) ?? 0, n: str(w.n), r: str(w.r), h: str(w.h), s: str(w.s), p: (Array.isArray(w.p) ? w.p : []).map(pt).filter(Boolean) })).filter(w => w.p.length > 1);
-  if (!boundary.length || !roads.length) return null;
-  return { v: 1, fetched: str(c.fetched), attribution: str(c.attribution) || "Road network \u00a9 OpenStreetMap contributors, ODbL", source: str(c.source),
-    place: { name: str(c.place?.name), display: str(c.place?.display), osm: str(c.place?.osm), kind: str(c.place?.kind) }, boundary, roads, hideState: c.hideState !== false };
+  const line = w => (Array.isArray(w?.p) ? w.p : []).map(pt).filter(Boolean);
+  const roads = (Array.isArray(c.roads) ? c.roads : []).map(w => ({ id: n(w.id) ?? 0, n: str(w.n), r: str(w.r), h: str(w.h), s: str(w.s), p: line(w) })).filter(w => w.p.length > 1);
+  // PennDOT records (version 2 files). Older files have only OpenStreetMap roads and still load as before.
+  const pdIn = c.pd && typeof c.pd === "object" ? c.pd : null;
+  const pd = pdIn ? { muni: str(pdIn.muni),
+    local: (Array.isArray(pdIn.local) ? pdIn.local : []).map(w => ({ id: str(w.id), n: str(w.n), t: str(w.t), lf: !!w.lf, g: !!w.g, own: !!w.own, pv: !!w.pv, p: line(w) })).filter(w => w.p.length > 1),
+    state: (Array.isArray(pdIn.state) ? pdIn.state : []).map(w => ({ id: str(w.id), n: str(w.n), sr: str(w.sr), tr: str(w.tr), p: line(w) })).filter(w => w.p.length > 1) } : null;
+  const hasPD = !!(pd && (pd.local.length || pd.state.length));
+  if (!boundary.length || (!roads.length && !hasPD)) return null;
+  const filter = ["all", "local", "state"].includes(c.filter) ? c.filter : c.hideState === false ? "all" : "local";
+  return { v: hasPD ? 2 : 1, fetched: str(c.fetched), attribution: str(c.attribution) || "Road network \u00a9 OpenStreetMap contributors, ODbL", source: str(c.source),
+    place: { name: str(c.place?.name), display: str(c.place?.display), osm: str(c.place?.osm), kind: str(c.place?.kind), pd: str(c.place?.pd) }, boundary, roads,
+    pd: hasPD ? pd : null, pdErr: str(c.pdErr), osmErr: str(c.osmErr), filter, hideState: filter === "local",
+    hall: c.hall && n(c.hall.lat) != null && n(c.hall.lon) != null ? { lat: n(c.hall.lat), lon: n(c.hall.lon), name: str(c.hall.name) } : null };
+}
+// The drive plan: planned street segments with their map lines, the drive day settings and the start point.
+function sanitizeRoute(r) {
+  if (!r || typeof r !== "object" || !Array.isArray(r.segs)) return null;
+  const n = v => { v = Number(v); return Number.isFinite(v) ? v : null; }, str = v => (v == null ? "" : String(v));
+  const pt = p => Array.isArray(p) && n(p[0]) != null && n(p[1]) != null && Math.abs(p[0]) <= 90 && Math.abs(p[1]) <= 180 ? [n(p[0]), n(p[1])] : null;
+  const segs = r.segs.map(x => ({ id: str(x.id), road: str(x.road), ref: str(x.ref), cat: ["local", "state", "private", "osm"].includes(x.cat) ? x.cat : "local", lf: x.lf == null ? null : !!x.lf, src: str(x.src),
+    limits: str(x.limits), miles: Math.max(0, n(x.miles) || 0), geo: (Array.isArray(x.geo) ? x.geo : []).map(pt).filter(Boolean), key: str(x.key), on: !!x.on })).filter(x => x.id && x.geo.length > 1);
+  if (!segs.length) return null;
+  const a = {}; for (const k of ["mph", "factor", "turnMin", "setupMin", "hours"]) if (r.a && n(r.a[k]) != null && n(r.a[k]) >= 0) a[k] = n(r.a[k]);
+  const fixed = {}; if (r.fixed && typeof r.fixed === "object") for (const [k, v] of Object.entries(r.fixed)) if (n(v) >= 1) fixed[str(k)] = Math.round(n(v));
+  const st = r.start && pt([r.start.lat, r.start.lon]) ? { lat: n(r.start.lat), lon: n(r.start.lon), label: str(r.start.label) || "Start point", src: str(r.start.src) } : null;
+  const opt = v => v === "" || v == null || !Number.isFinite(Number(v)) ? "" : Math.max(0, Number(v));
+  return { v: 1, built: str(r.built), fetched: str(r.fetched), source: str(r.source).replace(/^Road data:\s*/i, ""), segs, start: st, mode: r.mode === "days" ? "days" : "auto", days: Math.max(1, Math.min(60, Math.round(n(r.days) || 3))), a, fixed, price: opt(r.price), rateHrs: opt(r.rateHrs) };
 }
 // The municipal boundary from the map lookup, kept so the map can zoom to it offline.
 function sanitizeArea(a) {
@@ -314,10 +344,11 @@ function sanitizeArea(a) {
   const ring = r => (Array.isArray(r) ? r.map(pt).filter(Boolean) : []);
   const boundary = (Array.isArray(a.boundary) ? a.boundary : []).map(poly => (Array.isArray(poly) ? poly.map(ring).filter(r => r.length >= 3) : [])).filter(p => p.length);
   if (!boundary.length) return null;
-  return { name: str(a.name), display: str(a.display), osm: str(a.osm), type: str(a.type), q: str(a.q), fetched: str(a.fetched), boundary };
+  const pd = a.pd && typeof a.pd === "object" && a.pd.code ? { code: str(a.pd.code), county: str(a.pd.county), cls: str(a.pd.cls) } : null;
+  return { name: str(a.name), display: str(a.display), osm: str(a.osm), type: str(a.type), q: str(a.q), fetched: str(a.fetched), boundary, pd };
 }
 function renderAll() { renderMeta(); render(ui.tab); }
-function render(t) { ({ welcome: rWelcome, muni: rMuni, drives: rDrives, rate: rRate, coverage: rCoverage, review: rReview, deliver: rDeliver, inventory: rInventory, costs: rCosts, assets: rAssets, field: rField, check: rCheck, rules: rRules })[t](); }
+function render(t) { ({ welcome: rWelcome, muni: rMuni, plan: rRoute, drives: rDrives, rate: rRate, coverage: rCoverage, review: rReview, deliver: rDeliver, inventory: rInventory, costs: rCosts, assets: rAssets, field: rField, check: rCheck, rules: rRules })[t](); }
 function nextCode() { const n = S.segments.map(s => parseInt(String(s.code).replace(/\D/g, ""), 10)).filter(Number.isFinite); return `R-${String((n.length ? Math.max(...n) : 0) + 1).padStart(3, "0")}`; }
 
 /* ---------- welcome ---------- */
@@ -342,18 +373,19 @@ function rWelcome() {
     <h2 class="how-h">How it works</h2>
     <ol class="how">
       <li><span class="how-n">1</span><span class="how-t">Pick the municipality</span><span class="how-s">Type its name and the app finds it on the map.</span></li>
-      <li><span class="how-n">2</span><span class="how-t">Add your drives</span><span class="how-s">Film each street with the <a href="capture.html" target="_blank" rel="noopener">phone capture page</a>, then load the drives here.</span></li>
-      <li><span class="how-n">3</span><span class="how-t">Rate each street</span><span class="how-s">Watch the video and mark what you see. The app suggests a rating from 1 to 5.</span></li>
-      <li><span class="how-n">4</span><span class="how-t">Check coverage</span><span class="how-s">See which public roads nobody has driven yet.</span></li>
-      <li><span class="how-n">5</span><span class="how-t">Review and plan</span><span class="how-s">See the results and a draft paving plan for your budget.</span></li>
-      <li><span class="how-n">6</span><span class="how-t">Deliver the report</span><span class="how-s">Download the PDF report and the package for the governing body.</span></li>
+      <li><span class="how-n">2</span><span class="how-t">Plan the drives</span><span class="how-s">Optional. The app lists the roads and groups them into drive days.</span></li>
+      <li><span class="how-n">3</span><span class="how-t">Add your drives</span><span class="how-s">Film each street with the <a href="capture.html" target="_blank" rel="noopener">phone capture page</a>, then load the drives here.</span></li>
+      <li><span class="how-n">4</span><span class="how-t">Rate each street</span><span class="how-s">Watch the video and mark what you see. The app suggests a rating from 1 to 5.</span></li>
+      <li><span class="how-n">5</span><span class="how-t">Check coverage</span><span class="how-s">See which public roads nobody has driven yet.</span></li>
+      <li><span class="how-n">6</span><span class="how-t">Review and plan</span><span class="how-s">See the results and a draft paving plan for your budget.</span></li>
+      <li><span class="how-n">7</span><span class="how-t">Deliver the report</span><span class="how-s">Download the PDF report and the package for the governing body.</span></li>
     </ol>
     <p class="small muted wel-foot">Your work is saved in this browser as you go. Tap Save at the top to keep a project file as a backup.</p>
   </div>`;
   $("#wNew").onclick = newProject;
   $("#wOpen").onclick = () => $("#fileOpen").click();
   $("#wSample").onclick = () => has ? confirmBox(`Open the ${EX.name} sample? It replaces the project in this browser. Save a project file first if you want to keep yours.`, loadExample, { okText: "Open the sample" }) : loadExample();
-  phoneDrives().then(l => { const x = $("#wPhone"); if (!x || !l.length) return; x.innerHTML = `<div class="note wel-note"><b>${plural(l.length, "drive")} recorded on this device ${l.length === 1 ? "is" : "are"} ready to load.</b> Start a new municipality or open your project, then load ${l.length === 1 ? "it" : "them"} in step 2.</div>`; });
+  phoneDrives().then(l => { const x = $("#wPhone"); if (!x || !l.length) return; x.innerHTML = `<div class="note wel-note"><b>${plural(l.length, "drive")} recorded on this device ${l.length === 1 ? "is" : "are"} ready to load.</b> Start a new municipality or open your project, then load ${l.length === 1 ? "it" : "them"} in step 3.</div>`; });
 }
 
 /* ---------- step 1: municipality ---------- */
@@ -403,7 +435,7 @@ function areaBindMsg() {
   const w = $("#bAreaWrong"); if (w) w.onclick = () => areaFind(true, true);
 }
 
-/* ---------- step 2: drives ---------- */
+/* ---------- step 3: drives ---------- */
 function rDrives() {
   const el = $("#tab-drives"), drives = S.drives || [], n = S.segments.length, vs = videoStats(S.segments);
   const vids = drives.filter(d => d.video && VID.files.has(normName(d.video))).length;
@@ -443,12 +475,16 @@ function rDrives() {
           <button type="button" class="linkbtn" data-go="inventory" style="margin:10px 0 0">See and edit the street list</button>`
         : `<p class="small muted" style="margin:0">Nothing loaded yet. Your drives show up here and on the map.</p>`}
       </div>
+      ${S.route && drives.some(d => d.gps.length > 4) ? `<div class="card"><h3>Planned streets on the drives</h3>
+        <p class="small">The app follows each drive's GPS along the planned streets and sets where each street starts and ends in the video. ${(() => { const a = S.segments.filter(x => x.auto).length; return a ? `<b>${plural(a, "street")}</b> ${a === 1 ? "was" : "were"} found this way and ${a === 1 ? "is" : "are"} marked <span class="rtag auto">Auto</span> until you confirm ${a === 1 ? "it" : "them"} while rating.` : "New drives are matched as you load them."; })()}</p>
+        <button type="button" class="btn sec" id="dMatch">Match the drives to planned streets again</button></div>` : ""}
       <div class="map-host"></div>
     </div>
   </div>
   ${stepFoot("drives")}`;
   const pick = async e => { const files = [...e.target.files]; e.target.value = ""; await loadPickedFiles(files); };
   $("#dFiles").onclick = () => $("#dIn").click(); $("#dDir").onclick = () => $("#dDirIn").click();
+  if ($("#dMatch")) $("#dMatch").onclick = () => { planMatchDrives(false); rDrives(); };
   $("#dIn").onchange = pick; $("#dDirIn").onchange = pick;
   $("#dImportX").onclick = () => { const g = () => $("#dXlsxIn").click(); S.segments.length ? confirmBox("Importing an Excel inventory replaces the current project. Continue?", g, { okText: "Import and replace", danger: true }) : g(); };
   $("#dXlsxIn").onchange = e => { const f = e.target.files[0]; if (f) importExcel(f); e.target.value = ""; };
@@ -495,7 +531,7 @@ function rInventory() {
         <td style="width:80px"><select data-k="importance" aria-label="Priority">${[1, 2, 3].map(o => `<option ${+s.importance === o ? "selected" : ""}>${o}</option>`).join("")}</select></td>
         <td>${segChip(s)}</td>
         <td><button type="button" class="btn danger sm" data-del="${s.id}" aria-label="Delete ${esc(s.road || "street")}">Delete</button></td></tr>`).join("")}
-      </tbody></table>` : `<div class="empty-in"><p>No streets yet. Load your drives in step 2, import an inventory above, or tap <b>Add a street</b>.</p><button type="button" class="btn big" data-go="drives">Go to step 2: Add drives</button></div>`}
+      </tbody></table>` : `<div class="empty-in"><p>No streets yet. Load your drives in step 3, import an inventory above, or tap <b>Add a street</b>.</p><button type="button" class="btn big" data-go="drives">Go to step 3: Add drives</button></div>`}
     </div>
   </div>`;
   $$("tr[data-id] [data-k]:not([data-k=surface])", el).forEach(i => i.onchange = e => {
@@ -533,23 +569,24 @@ function rCosts() {
   bindCosts(el);
 }
 
-/* ---------- step 4: coverage ---------- */
+/* ---------- step 5: coverage ---------- */
 function rCoverage() {
   const el = $("#tab-coverage"), gps = (S.drives || []).some(d => d.gps.length), res = covCompute();
   const todo = !gps ? "Coverage compares your drives with every public road in the municipality, so it needs drives with GPS. Load your drives first, or skip this step."
-    : res ? "Red dashed roads have not been driven yet. Drive them, load the new drives in step 2, and they turn gray. Tap a street in the list to zoom to it."
+    : res ? "Red dashed roads have not been driven yet. Drive them, load the new drives in step 3, and they turn gray. Tap a street in the list to zoom to it."
+    : isPA() ? "Tap <b>Check coverage</b>. The app gets the public road list for the municipality from PennDOT records, checks it against OpenStreetMap, and shows which roads no drive has covered."
     : "Tap <b>Check coverage</b>. The app gets the public roads in the municipality from OpenStreetMap and shows which ones no drive has covered.";
   el.innerHTML = `${stepHead("coverage", "Check that every road was driven", todo)}
-  ${gps ? "" : emptyCard("No drives with GPS yet", "Load the drives you recorded with the phone capture page. Their GPS tracks are what the coverage check compares with the road map.", [["drives", "Go to step 2: Add drives"], ["review", "Skip this step", "sec"]])}
+  ${gps ? "" : emptyCard("No drives with GPS yet", "Load the drives you recorded with the phone capture page. Their GPS tracks are what the coverage check compares with the road map.", [["drives", "Go to step 3: Add drives"], ["review", "Skip this step", "sec"]])}
   <div class="map-host"></div>
   ${stepFoot("coverage")}`;
   mapView($(".map-host", el), "coverage");
 }
 
-/* ---------- step 5: review and plan ---------- */
+/* ---------- step 6: review and plan ---------- */
 function rReview() {
   const el = $("#tab-review"), r = rated().length, sub = ["summary", "plan", "map"].includes(ui.sub) ? ui.sub : "summary";
-  const todo = !r ? "Rate at least one street in step 3 to see results here."
+  const todo = !r ? "Rate at least one street in step 4 to see results here."
     : sub === "summary" ? "Look over the condition summary. Then open the <b>Paving plan</b> tab to set the yearly budget."
     : sub === "plan" ? "Set the yearly road budget below. The draft plan updates as you type."
     : "Tap any street on the map to see its rating or change it.";
@@ -559,16 +596,16 @@ function rReview() {
   ${stepFoot("review")}`;
   const body = $("#revBody");
   if (sub === "map") return mapView(body, "review");
-  if (!r) { body.innerHTML = emptyCard("No ratings yet", S.segments.length ? `There ${S.segments.length === 1 ? "is 1 street" : `are ${S.segments.length} streets`} waiting to be rated.` : "Add your drives first, then rate each street.", [[S.segments.length ? "rate" : "drives", S.segments.length ? "Go to step 3: Rate streets" : "Go to step 2: Add drives"]]); return; }
+  if (!r) { body.innerHTML = emptyCard("No ratings yet", S.segments.length ? `There ${S.segments.length === 1 ? "is 1 street" : `are ${S.segments.length} streets`} waiting to be rated.` : "Add your drives first, then rate each street.", [[S.segments.length ? "rate" : "drives", S.segments.length ? "Go to step 4: Rate streets" : "Go to step 3: Add drives"]]); return; }
   sub === "plan" ? rPlan() : rResults();
 }
 
-/* ---------- step 6: deliver ---------- */
+/* ---------- step 7: deliver ---------- */
 function rDeliver() {
   const el = $("#tab-deliver"), n = S.segments.length, r = rated().length, nr = S.segments.filter(s => s.nr).length, cov = covSummary(), last = S.checks[S.checks.length - 1];
   const item = (ok, title, text, act) => `<li class="ck-i ${ok === true ? "ok" : ok === "opt" ? "opt" : "no"}"><span class="ck-d" aria-hidden="true">${ok === true ? CHECK_SVG : ok === "opt" ? "" : ""}</span><span class="ck-b"><b>${title}</b><span class="small">${text}</span></span>${act || ""}</li>`;
   el.innerHTML = `${stepHead("deliver", "Deliver the report", r ? "Check the list below, then download the PDF report or the full package to share with the governing body." : "Rate at least one street first. The report is built from the ratings.")}
-  ${!r ? emptyCard("Nothing to report yet", "The report lists every rated street, the results and the paving plan.", [[n ? "rate" : "drives", n ? "Go to step 3: Rate streets" : "Go to step 2: Add drives"]]) : `
+  ${!r ? emptyCard("Nothing to report yet", "The report lists every rated street, the results and the paving plan.", [[n ? "rate" : "drives", n ? "Go to step 4: Rate streets" : "Go to step 3: Add drives"]]) : `
   <div class="split deliver-split">
     <div class="card">
       <h3>Before you send it</h3>
@@ -587,6 +624,10 @@ function rDeliver() {
         <h3 style="margin-top:20px">Everything in one file</h3>
         <p class="small">One zip with the PDF report, the Excel inventory, the CSV files and the project file. Good for sending to the municipality.</p>
         <button type="button" class="btn big wide" id="bPkg">Download the client package (.zip)</button>
+      </div>
+      <div class="card"><h3>Next year</h3>
+        <p class="small">Start next year's survey from this project. The same street segments and IDs are kept, the ratings are cleared and this year's ratings are kept as the previous ones, so the report shows what improved or declined. A copy of this year's project is saved to your Downloads first.</p>
+        <button type="button" class="btn sec" id="bNextYear">Start next year's survey from this project</button>
       </div>
       <details class="card fold"><summary><h3>Other formats</h3></summary>
         <div class="row" style="margin-top:6px">
@@ -610,6 +651,7 @@ function rDeliver() {
   }
   if ($("#dSave")) $("#dSave").onclick = saveFile;
   $("#bFinishSave").onclick = saveFile;
+  if ($("#bNextYear")) $("#bNextYear").onclick = () => confirmBox("Start next year's survey? This year's project is saved to your Downloads first. Then the ratings, drives and photos are cleared, and this year's ratings are kept as the previous ones.", nextYearSurvey, { okText: "Start next year's survey" });
 }
 async function loadExample() {
   try {
@@ -681,7 +723,7 @@ function distressFromChecks(surface, checks) {
 }
 function rRate() {
   const el = $("#tab-rate");
-  if (!S.segments.length) { el.innerHTML = `${stepHead("rate", "Rate each street", "There is nothing to rate yet. Load your drives first. Each street you named while driving shows up here.")}${emptyCard("No streets to rate yet", "Streets come from the drives you recorded with the phone capture page. You can also import a road inventory or type the streets in.", [["drives", "Go to step 2: Add drives"], ["inventory", "Type in streets", "sec"]])}${stepFoot("rate")}`; return; }
+  if (!S.segments.length) { el.innerHTML = `${stepHead("rate", "Rate each street", "There is nothing to rate yet. Load your drives first. Each street you named while driving shows up here.")}${emptyCard("No streets to rate yet", "Streets come from the drives you recorded with the phone capture page. You can also import a road inventory or type the streets in.", [["drives", "Go to step 3: Add drives"], ["inventory", "Type in streets", "sec"]])}${stepFoot("rate")}`; return; }
   if (!ui.sel || !S.segments.find(s => s.id === ui.sel)) ui.sel = (S.segments.find(s => !s.r?.final && !s.nr) || S.segments[0]).id;
   const s = S.segments.find(x => x.id === ui.sel);
   if (!s.r) s.r = { checks: {}, final: null };
@@ -701,11 +743,13 @@ function rRate() {
         <div class="seg3" style="margin-top:8px;width:100%;display:flex">${[["all", "All"], ["todo", "To rate"], ["done", "Rated"]].map(([k, l]) => `<button style="flex:1" class="${ui.show === k ? "on" : ""}" data-show="${k}">${l}</button>`).join("")}</div>
         <div class="small muted" style="margin-top:6px">${shown.length} shown. Each item is a stretch of a street, usually between two cross streets.</div>
       </div>
-      ${shown.map(x => `<button class="seg ${x.id === s.id ? "sel" : ""}" data-sel="${x.id}">${segChip(x)}<span><div class="nm">${x.code ? `<span class="code">${esc(x.code)}</span> ` : ""}${esc(x.road || "(unnamed)")}</div><div class="lim">${esc(segLimits(x))}${x.miles ? ` · ${mi(x.miles)} mi` : ""}</div></span></button>`).join("") || `<div class="empty small">No matches</div>`}
+      ${shown.map(x => `<button class="seg ${x.id === s.id ? "sel" : ""}" data-sel="${x.id}">${segChip(x)}<span><div class="nm">${x.code ? `<span class="code">${esc(x.code)}</span> ` : ""}${esc(x.road || "(unnamed)")}${x.auto ? ` <span class="rtag auto">Auto</span>` : ""}</div><div class="lim">${esc(segLimits(x))}${x.miles ? ` · ${mi(x.miles)} mi` : ""}</div></span></button>`).join("") || `<div class="empty small">No matches</div>`}
     </div>
     <div>
       <div class="card">
         <div><div class="small muted" style="font-weight:700">${esc(s.code || "")}</div><h2 style="margin:0">${esc(s.road || "(unnamed)")}</h2><div class="muted">${esc(segLimits(s))}${s.miles ? ` · ${mi(s.miles)} mi` : ""} · ${esc(s.surface)}</div></div>
+        ${s.prev?.final ? `<div class="small muted" style="margin-top:4px">Last survey: rated ${s.prev.final}${s.prev.season ? ` (${esc(s.prev.season)})` : ""}${changeOf(s) ? `. Now ${esc(changeOf(s).toLowerCase())}.` : ""}</div>` : ""}
+        ${s.auto ? `<div class="note auto-note" role="note"><b>Street found automatically from the GPS.</b> Check that the video shows ${esc(s.road)}, then confirm. <button type="button" class="btn sec sm" id="bAutoOk">Looks right</button></div>` : ""}
         ${s.video || s.vtime ? `<div class="vidref"><b>Source video</b> ${esc(s.video || "not listed")}${s.vtime ? ` · <b>Time</b> ${esc(s.vtime)}` : ""}</div>` : ""}
         <div class="video-box" style="margin-top:12px">
           ${libraryHTML(S.segments)}
@@ -772,7 +816,7 @@ function rRate() {
     if (s.surface === "gravel" && !reason) return need("#reason", "Add a short basis for the gravel rating");
     let dist = $("#segDist").value.trim(); if (!dist && sug) dist = distressFromChecks(s.surface, s.r.checks);
     Object.assign(s.r, { final: v, suggested: sug?.rating ?? null, reason: (sug && v !== sug.rating) || s.surface === "gravel" ? reason : "", rater: S.project.rater, date: today(), imported: s.r.imported && !sug });
-    s.distress = dist; s.notes = $("#segNotes").value.trim(); s.nr = false;
+    s.distress = dist; s.notes = $("#segNotes").value.trim(); s.nr = false; delete s.auto;
     persist(); toast(`Saved ${s.road || "segment"} as ${v}`);
     if (next) { const i = S.segments.indexOf(s); const n = S.segments.slice(i + 1).find(x => !x.r?.final && !x.nr) || S.segments.find(x => !x.r?.final && !x.nr); if (n) ui.sel = n.id; else toast("Every street is rated. Tap Next: Check coverage at the bottom when you're ready.", 4500); }
     rRate(); if (next) { const c = $("#tab-rate .rate-layout"); if (c && window.innerWidth < 1100) c.scrollIntoView({ block: "start" }); }
@@ -782,6 +826,7 @@ function rRate() {
   const keep = () => { const y = window.scrollY; rRate(); window.scrollTo(0, y); };
   bindLibrary(el, keep);
   if (vf) { mountPlayer($("#vidSlot"), s, "rate"); bindPlayer(el, s, keep); }
+  if ($("#bAutoOk")) $("#bAutoOk").onclick = () => { delete s.auto; persist(); toast("Street confirmed"); keep(); };
   if ($("#vPick")) $("#vPick").onchange = e => { if (!e.target.value) return; s.video = e.target.value; persist(); keep(); };
   bindPhotos(el, s, keep);
   if ($("#bTag")) $("#bTag").onclick = () => tagFromVideo(s);
@@ -801,6 +846,17 @@ function stats(list) {
   const band = k => list.filter(s => bandOf(s.r.final).key === k).reduce((a, s) => a + w(s, m), 0);
   const need = m ? list.reduce((a, s) => a + T(s.r.final).cost * s.miles, 0) : 0;
   return { m, tw, avg, good: band("good"), fair: band("fair"), poor: band("poor"), need, miles: list.reduce((a, s) => a + (+s.miles || 0), 0) };
+}
+// Year over year: how each street changed since the last survey.
+function changeHTML() {
+  const c = changeSummary(); if (!c) return "";
+  const cls = { Improved: "chg-up", Declined: "chg-dn", Unchanged: "chg-eq" }, m = c.miles.Improved + c.miles.Declined + c.miles.Unchanged > 0;
+  return `<div class="card chg-card"><h3>Change since ${esc(chgLabel(c.season))}</h3>
+    <div class="statrow"><div><b class="chg-up">${c.Improved}</b><span>improved${m ? `, ${mi(c.miles.Improved)} mi` : ""}</span></div><div><b class="chg-dn">${c.Declined}</b><span>declined${m ? `, ${mi(c.miles.Declined)} mi` : ""}</span></div><div><b>${c.Unchanged}</b><span>unchanged${m ? `, ${mi(c.miles.Unchanged)} mi` : ""}</span></div></div>
+    ${c.pending ? `<p class="small muted" style="margin:0 0 8px">${plural(c.pending, "street")} with a previous rating ${c.pending === 1 ? "is" : "are"} not rated yet this time.</p>` : ""}
+    ${c.rows.length ? `<details class="fold-in"><summary>Street by street</summary><div class="tscroll"><table><thead><tr><th class="chg-lim">ID</th><th>Street</th><th class="chg-lim">Limits</th><th class="num">Before</th><th class="num">Now</th><th>Change</th></tr></thead><tbody>
+      ${c.rows.map(r => `<tr><td class="small nw chg-lim">${esc(r.s.code)}</td><td><b>${esc(r.s.road)}</b><span class="chg-sub small muted">${esc(r.s.code)} · ${esc(segLimits(r.s))}</span></td><td class="small chg-lim">${esc(segLimits(r.s))}</td><td class="num">${r.from}</td><td class="num">${r.to}</td><td class="${cls[r.k]}">${r.k}</td></tr>`).join("")}
+    </tbody></table></div></details>` : ""}</div>`;
 }
 function rResults() {
   const el = $("#revBody"), list = rated();
@@ -822,6 +878,7 @@ function rResults() {
     ${m ? `<div class="card kpi"><div class="l">Cost to fix everything now</div><div class="v">${money(st.need)}</div><div class="small muted">at the prices in Costs and treatments</div></div>`
         : `<div class="card kpi"><div class="l">Open items</div><div class="v">${withNotes}</div><div class="small muted">segments with notes${nr ? `, ${nr} to re-shoot` : ""}</div></div>`}
   </div>
+  ${changeHTML()}
   <div class="grid2">
     <div class="card"><h3>CIP priority windows</h3>
       <table><thead><tr><th>Window</th><th>Rating</th><th class="num">Segments</th><th class="num">% of rated</th>${st.miles ? `<th class="num">Miles</th>` : ""}</tr></thead><tbody>
@@ -998,7 +1055,7 @@ function rCheck() {
   const last = S.checks[S.checks.length - 1];
   el.innerHTML = `${toolHead("check")}
   <p class="lead">A quick test that you, or a second rater, score roads the same way every time. The tool picks about 10% of the rated segments at random (at least 3). You re-rate them blind and it compares the scores. Most programs aim for at least 90% of re-ratings within one point.</p>
-  <div class="card"><div class="row"><label class="f" style="margin:0;min-width:240px">Who is re-rating?<input id="chkRater" value="${esc(ui.checkRater ?? S.project.rater)}" placeholder="Second rater's name"></label><button class="btn" id="bStartChk" ${list.length >= 3 ? "" : "disabled"}>Start a check</button><span class="muted small">${list.length >= 3 ? `${Math.max(3, Math.ceil(list.length * 0.1))} segments will be picked from ${list.length} rated` : "Rate at least 3 paved streets first"}</span>${list.length >= 3 ? "" : `<button type="button" class="btn sec" data-go="rate">Go to step 3: Rate streets</button>`}</div></div>
+  <div class="card"><div class="row"><label class="f" style="margin:0;min-width:240px">Who is re-rating?<input id="chkRater" value="${esc(ui.checkRater ?? S.project.rater)}" placeholder="Second rater's name"></label><button class="btn" id="bStartChk" ${list.length >= 3 ? "" : "disabled"}>Start a check</button><span class="muted small">${list.length >= 3 ? `${Math.max(3, Math.ceil(list.length * 0.1))} segments will be picked from ${list.length} rated` : "Rate at least 3 paved streets first"}</span>${list.length >= 3 ? "" : `<button type="button" class="btn sec" data-go="rate">Go to step 4: Rate streets</button>`}</div></div>
   ${last ? `<div class="card" style="margin-top:18px"><h3>Latest check · ${esc(last.date)}${last.rater ? " · " + esc(last.rater) : ""}</h3>
     <div class="kpis" style="grid-template-columns:repeat(3,1fr)"><div class="kpi"><div class="l">Exact match</div><div class="v">${last.exact}%</div></div><div class="kpi"><div class="l">Within one point</div><div class="v" style="color:${last.within >= 90 ? "var(--good)" : "var(--poor)"}">${last.within}%</div></div><div class="kpi"><div class="l">Segments checked</div><div class="v">${last.results.length}</div></div></div>
     <table><thead><tr><th>Street</th><th>Limits</th><th>First rating</th><th>Re-rating</th><th></th></tr></thead><tbody>
@@ -1070,8 +1127,9 @@ function reportHTML() {
   ${(() => { const ph = S.segments.filter(s => s.photos?.length).sort((a, b) => (a.nr ? 99 : a.r?.final ?? 98) - (b.nr ? 99 : b.r?.final ?? 98)); return ph.length ? `<h2>Photo log</h2><p style="color:#555">Still frames taken from the drive video. Each one is labeled with the video file and time.</p>
   ${ph.map(s => `<div style="break-inside:avoid;margin:14px 0"><b>${esc(s.code)} ${esc(s.road)}</b>, ${esc(segLimits(s))} · ${s.nr ? "N/R" : c(s.r.final)}<div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:6px">${s.photos.map(p => `<figure style="margin:0;width:300px"><img src="${p.data}" style="width:100%;border-radius:4px;display:block"><figcaption style="font-size:11px;color:#555">${esc(p.note || "")}${p.note ? " · " : ""}${esc(p.src)} at ${fmtTime(p.t)}</figcaption></figure>`).join("")}</div></div>`).join("")}` : ""; })()}
   ${S.questions.length ? `<h2>Items needing clarification</h2><table><tr><th>#</th><th>Topic</th><th>Question / item</th></tr>${S.questions.map((q, i) => `<tr><td>${i + 1}</td><td><b>${esc(q.topic)}</b></td><td>${esc(q.text)}</td></tr>`).join("")}</table>` : ""}
-  ${(() => { const cv = covSummary(); return cv ? `<h2>Survey coverage</h2><p><b>${esc(cv.line)}.</b> A road counts as driven where it lies within about 50 ft of a drive GPS point. Public roads come from OpenStreetMap${cv.place ? ` for ${esc(cv.place)}` : ""}${cv.hideState ? `, with state routes left out (${covMi(cv.stateMiles)} mi)` : ""}.</p>
-  ${cv.missed.length ? `<table><tr><th>Street not driven</th><th class="num">Miles not driven</th><th class="num">Street miles in the municipality</th></tr>${cv.missed.map(x => `<tr><td>${esc(x.name)}${x.state ? " (state route)" : ""}</td><td class="num">${mi(x.missed)}</td><td class="num">${mi(x.total)}</td></tr>`).join("")}</table>` : "<p>Every public road in the municipality has been driven.</p>"}
+  ${(() => { const cv = covSummary(); return cv ? `<h2>Survey coverage</h2><p>${esc(covMethodText(cv))}</p>
+  ${cv.missed.length ? `<table><tr><th>Street not driven</th><th>Route</th><th>Type</th><th>Liquid Fuels</th><th>Source</th><th class="num">Miles not driven</th><th class="num">Street miles</th></tr>${covMissedRows(cv).map(r => `<tr><td>${esc(r[0])}</td><td>${esc(r[1])}</td><td>${esc(r[2])}</td><td>${esc(r[3])}</td><td>${esc(r[4])}</td><td class="num">${mi(r[5])}</td><td class="num">${mi(r[6])}</td></tr>`).join("")}</table>` : `<p>Every one of the ${esc(cv.filterName)} in the municipality has been driven.</p>`}
+  ${cv.confirm ? `<h3>Roads to confirm</h3>${cv.confirm.length ? `<p>These roads are in one source but not the other. Check them on the ground or with the road superintendent.</p><table><tr><th>Road</th><th>Route</th><th>Type</th><th>Why it is listed</th><th class="num">Miles</th></tr>${covConfirmRows(cv).map(r => `<tr><td>${esc(r[0])}</td><td>${esc(r[1])}</td><td>${esc(r[2])}</td><td>${esc(r[3])}</td><td class="num">${mi(r[4])}</td></tr>`).join("")}</table>` : "<p>PennDOT records and OpenStreetMap agree on every road in the municipality.</p>"}` : ""}
   <p style="font-size:11px;color:#555">${esc(cv.attribution)}.</p>` : ""; })()}
   ${plan ? `<h2>Draft ${plan.length}-year paving plan</h2><p>Annual budget ${money(S.plan.budget)}, ${S.plan.preserveShare}% set aside for preservation, ${S.plan.escalation}% annual cost escalation.</p>
   ${plan.map(y => `<h3>${y.year}: ${money(y.spend)}</h3><table><tr><th>Street</th><th>Limits</th><th class="num">Miles</th><th>Treatment</th><th class="num">Est. cost</th></tr>${y.work.map(w => `<tr><td>${esc(w.x.s.road)}</td><td>${esc(segLimits(w.x.s))}</td><td class="num">${mi(w.x.s.miles)}</td><td>${esc(w.t)}</td><td class="num">${money(w.cost)}</td></tr>`).join("") || `<tr><td colspan="5">No work fits this year's budget.</td></tr>`}</table>`).join("")}` : ""}

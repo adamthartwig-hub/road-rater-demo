@@ -45,12 +45,13 @@
       <div id="installHow" class="small" style="margin-top:10px"></div>
       <div class="row" style="margin-top:10px"><button class="btn sm" id="bInstall" hidden>Add to home screen</button><button class="btn sec sm" id="bInstallX">Not now</button></div>
     </div>
+    <div class="card plan" id="planCard" hidden></div>
     <div class="card">
       <h2>New drive</h2>
       <label class="f">Municipality<input id="cMun" placeholder="e.g. Sample Borough" autocomplete="off"></label>
       <label class="f">Driver<input id="cDriver" placeholder="Your name" autocomplete="name"></label>
       <div class="f"><span>Street list <span class="muted">(optional)</span></span>
-        <div class="row"><button class="btn sec sm" id="bList">Load a project file</button><button class="btn sec sm" id="bPaste">Type or paste streets</button></div>
+        <div class="row"><button class="btn sec sm" id="bList">Load a plan or project file</button><button class="btn sec sm" id="bPaste">Type or paste streets</button></div>
         <input type="file" id="listIn" accept=".json,application/json" hidden>
         <div id="listInfo" class="small muted">No list loaded. You can still name each street as you drive.</div>
         <textarea id="pasteBox" rows="4" placeholder="One street per line. Add limits after a comma: Maple Ave, Main St to Church St" hidden></textarea>
@@ -85,6 +86,7 @@
     <div class="hud-c" id="gpsTxt">Waiting for GPS…</div>
     <div class="hud-r"><b id="spd">–</b> mph</div>
   </div>
+  <div class="pmap" id="pmapBox" hidden><div class="pm-h"><div class="pm-bar" id="pmBar"></div><button class="mapt" id="bMapT" type="button">Hide map</button></div><div id="pmap" role="region" aria-label="Map of today's streets"></div><div class="pm-key"><span><i style="background:#e03131"></i>To drive</span><span><i style="background:#f08c00"></i>Partly</span><span><i style="background:#2b8a3e"></i>Done</span><span><i style="background:#1971c2;height:8px;width:8px;border-radius:50%"></i>You</span></div></div>
   <div class="street" id="streetBar"><span class="muted-l">Tap Starting street to name the first street, then Start recording.</span></div>
   <div class="ctrl">
     <button class="cbtn rec-btn" id="bRec">Start recording</button>
@@ -156,6 +158,7 @@
 <script src="config.js"></script>
 <script src="feedback.js"></script>
 <script src="tags.js"></script>
+<script src="match.js"></script>
 <script src="capture.js"></script>
 <script src="update.js"></script>
 </body>

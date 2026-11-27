@@ -111,6 +111,17 @@ async function reportPDFBlob() {
     { columnStyles: { 1: { halign: "center", cellWidth: 46 }, 3: { halign: "right", cellWidth: 56 }, 4: { halign: "right", cellWidth: 60 }, 5: { halign: "right", cellWidth: 50 } },
       didParseCell: d => { if (d.section === "body" && d.column.index === 0) d.cell.styles.fontStyle = "bold"; } });
 
+  /* change since the last survey */
+  const chg = typeof changeSummary === "function" ? changeSummary() : null;
+  if (chg && chg.rows.length) {
+    h2(`Change since ${chgLabel(chg.season)}`, true);
+    const cm = chg.miles.Improved + chg.miles.Declined + chg.miles.Unchanged > 0, u = k => `${chg[k]} ${chg[k] === 1 ? "segment" : "segments"}${cm ? `, ${mi(chg.miles[k])} mi` : ""}`;
+    para(`Compared street by street with the previous survey on the same segments: ${u("Improved")} improved, ${u("Declined")} declined and ${u("Unchanged")} unchanged.${chg.pending ? ` ${chg.pending} segments with a previous rating are not rated in this survey.` : ""}`, 10.5);
+    table(["ID", "Street", "Limits", "Before", "Now", "Change"], chg.rows.map(r => [r.s.code, r.s.road, segLimits(r.s), ratingCell(r.from), ratingCell(r.to), r.k]),
+      { columnStyles: { 0: { cellWidth: 62 }, 1: { cellWidth: 110, fontStyle: "bold" }, 3: { halign: "center", cellWidth: 44 }, 4: { halign: "center", cellWidth: 44 }, 5: { cellWidth: 66 } },
+        didParseCell: d => { if (d.section === "body" && d.column.index === 5) { d.cell.styles.fontStyle = "bold"; d.cell.styles.textColor = d.cell.raw === "Improved" ? [43, 138, 62] : d.cell.raw === "Declined" ? [201, 42, 42] : MUTED; } } });
+  }
+
   /* paving plan */
   if (plan) {
     h2(`Draft ${plan.length}-year paving plan`, true);
@@ -126,10 +137,16 @@ async function reportPDFBlob() {
   /* coverage */
   if (cov) {
     h2("Survey coverage", !plan);
-    para(`${cov.line}. A road counts as driven where it lies within about 50 ft of a drive GPS point. Public roads come from OpenStreetMap for ${cov.place || "the municipality"}${cov.hideState ? `, with state routes left out (${covMi(cov.stateMiles)} mi)` : ""}.`, 10.5);
-    if (cov.missed.length) table(["Street not driven", "Miles not driven", "Street miles in the municipality"], cov.missed.map(x => [x.name + (x.state ? " (state route)" : ""), mi(x.missed), mi(x.total)]),
-      { columnStyles: { 1: { halign: "right", cellWidth: 110 }, 2: { halign: "right", cellWidth: 170 } } });
-    else para("Every public road in the municipality has been driven.", 10);
+    para(covMethodText(cov), 10.5);
+    if (cov.missed.length) table(["Street not driven", "Route", "Type", "Liquid Fuels", "Source", "Miles not driven", "Street miles"], covMissedRows(cov).map(r => [r[0], r[1], r[2], r[3], r[4], mi(r[5]), mi(r[6])]),
+      { columnStyles: { 0: { fontStyle: "bold" }, 1: { cellWidth: 52 }, 2: { cellWidth: 40 }, 3: { cellWidth: 50, halign: "center" }, 4: { cellWidth: 74 }, 5: { halign: "right", cellWidth: 56 }, 6: { halign: "right", cellWidth: 48 } } });
+    else para(`Every one of the ${cov.filterName} in the municipality has been driven.`, 10);
+    if (cov.confirm) {
+      h3("Roads to confirm");
+      para(cov.confirm.length ? "These roads are in one source but not the other. A road counts as matched when about 70% or more of its length lies within about 22 m (70 ft) of the other source. Check them on the ground or with the road superintendent." : "PennDOT records and OpenStreetMap agree on every road in the municipality.", 9.5, MUTED);
+      if (cov.confirm.length) table(["Road", "Route", "Type", "Why it is listed", "Miles"], covConfirmRows(cov).map(r => [r[0], r[1], r[2], r[3], mi(r[4])]),
+        { columnStyles: { 0: { fontStyle: "bold", cellWidth: 120 }, 1: { cellWidth: 52 }, 2: { cellWidth: 40 }, 4: { halign: "right", cellWidth: 44 } } });
+    }
     para(`${cov.attribution}. Fetched ${cov.fetched ? new Date(cov.fetched).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" }) : ""}.`, 8.5, MUTED);
   }
 
@@ -171,7 +188,8 @@ async function reportPDFBlob() {
   }
   para("Roads were rated on a 1 to 5 visual pavement condition scale. Rating criteria are adapted from published visual pavement rating guidance by the University of Wisconsin-Madison Transportation Information Center and the Michigan Transportation Asset Management Council.", 10);
   para("Ratings are windshield-survey estimates from video footage, not a formal field inspection. Glare, shadows and camera angle can hide distress. Ownership of state and county routes, bridges, culverts and railroad crossings should be confirmed before work is programmed." + (m ? " Costs are planning-level estimates per centerline mile and should be confirmed against current bid prices." : ""), 10);
-  if (cov) para("Survey coverage compares the drive GPS tracks with the public road network from OpenStreetMap. Unnamed service roads such as farm lanes, well pads and parking lots are left out. OpenStreetMap is maintained by volunteers, so a road can be missing, misnamed or classed as public when it is private. Check the list of streets not driven against the municipal road list.", 10);
+  if (cov && cov.pd) para(`Survey coverage compares the drive GPS tracks with PennDOT's road records for the municipality: the Pennsylvania local roads layer for municipal roads, with township route numbers and Liquid Fuels status, and the RMS state roads for routes PennDOT maintains. PennDOT records with no owner and no township route number are treated as private and left out.${cov.osm ? " OpenStreetMap is used as a cross-check. A road counts as matched when about 70% or more of its length lies within about 22 m of the other source; the rest are listed under Roads to confirm." : ""} Confirm the list of streets not driven against the municipal road list.`);
+  else if (cov) para("Survey coverage compares the drive GPS tracks with the public road network from OpenStreetMap. Unnamed service roads such as farm lanes, well pads and parking lots are left out. OpenStreetMap is maintained by volunteers, so a road can be missing, misnamed or classed as public when it is private. Check the list of streets not driven against the municipal road list.", 10);
   h3("Rating scale used");
   table(["Rating", "Condition", "What it looks like", "Recommended treatment", "CIP window"], RATINGS.map(r => [ratingCell(r), T(r).cond, T(r).desc, T(r).t, T(r).window]), { columnStyles: { 0: { cellWidth: 42 }, 1: { cellWidth: 64, fontStyle: "bold" } } });
 
@@ -208,7 +226,7 @@ async function clientPackageBlob() {
     "What is in this package", "", ...files.flatMap(([f, d]) => [f, "  " + d, ""]),
     "Videos", "  The drive videos are not in this package because of their size. They are kept separately. Ask Hartwig Municipal Consulting if you need a copy.", "",
     "Notes", "  Ratings use a 1 to 5 visual pavement condition scale, where 5 is excellent and 1 is failed.", "  Costs are planning-level estimates and should be confirmed against current bid prices.",
-    ...(S.coverage ? ["  Survey coverage uses the road network from OpenStreetMap. Road network \u00a9 OpenStreetMap contributors, ODbL."] : []), ""].join(nl);
+    ...(S.coverage ? [`  Survey coverage: ${covAttr(S.coverage)}.`] : []), ""].join(nl);
   z.file("README.txt", readme);
   return z.generateAsync({ type: "blob", compression: "DEFLATE", compressionOptions: { level: 6 } });
 }

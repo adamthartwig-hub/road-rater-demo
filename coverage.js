@@ -1,6 +1,7 @@
-/* Road Rater: coverage check. Gets the municipal boundary (Nominatim) and the public road network
-   (Overpass) from OpenStreetMap, then marks every road within about 15 m (50 ft) of a drive GPS point
-   as driven. The boundary and roads are kept in S.coverage so the check works offline later. */
+/* Road Rater: coverage check. In Pennsylvania the road list comes from PennDOT records (penndot.js) and
+   OpenStreetMap (Overpass) is the cross-check; elsewhere OpenStreetMap is the road list. The boundary comes
+   from PennDOT in Pennsylvania, with Nominatim as the fallback. Every road within about 15 m (50 ft) of a
+   drive GPS point counts as driven. Boundary and roads are kept in S.coverage so the check works offline. */
 const COV = { busy: false, msg: null, matches: [], drawing: false, corner: null, memo: null, focus: null };
 // The municipality's place on the map, found in step 1 so every map can zoom to it.
 const AREA = { busy: false, msg: null, matches: [], tried: new Set() };
@@ -68,41 +69,114 @@ function covCounts(w) { return w.h !== "service" || !!w.n || w.s === "alley"; }
 function covStreetName(w) { return w.n || (w.r ? w.r : w.h === "service" ? "Unnamed alley" : "Unnamed road"); }
 
 /* ---------- the coverage numbers ---------- */
+// Which roads the numbers use: "local" (the municipality's own roads, the default), "state" or "all".
+function covFilter(C) { C = C || S.coverage; return ["all", "local", "state"].includes(C?.filter) ? C.filter : C?.hideState === false ? "all" : "local"; }
+const covUsesPD = C => !!(C?.pd && (C.pd.local?.length || C.pd.state?.length));
+// The main road list. With PennDOT records: PennDOT local and state roads. Without: OpenStreetMap, with state routes guessed from the route numbers.
+function covMainRoads(C) {
+  if (covUsesPD(C)) return [...(C.pd.local || []).map(w => ({ id: w.id, name: w.n || (w.t ? `Township Route ${w.t.slice(2)}` : "Unnamed local road"), ref: w.t, lf: !!w.lf, cat: w.pv ? "private" : "local", src: "PennDOT", own: !!w.own, p: w.p })),
+    ...(C.pd.state || []).map(w => ({ id: w.id, name: w.n || w.tr || w.sr || "State road", ref: w.sr, lf: null, cat: "state", src: "PennDOT", own: false, p: w.p }))];
+  return (C.roads || []).filter(covCounts).map(w => ({ id: w.id, name: covStreetName(w), ref: w.r, lf: null, cat: isStateRoute(w) ? "state" : "local", src: "OpenStreetMap", own: false, p: w.p }));
+}
+const covShows = (f, cat) => f === "all" || f === cat;
+// Grid index of road lines in local meters, used to compare PennDOT and OpenStreetMap.
+function lineIndex(lines, P, lon0, R) {
+  const C = 50, grid = new Map(), segs = [];
+  lines.forEach(l => { for (let i = 1; i < l.length; i++) segs.push([P(l[i - 1][0], l[i - 1][1], lon0), P(l[i][0], l[i][1], lon0)]); });
+  segs.forEach((s, k) => {
+    const x0 = Math.floor((Math.min(s[0][0], s[1][0]) - R) / C), x1 = Math.floor((Math.max(s[0][0], s[1][0]) + R) / C);
+    const y0 = Math.floor((Math.min(s[0][1], s[1][1]) - R) / C), y1 = Math.floor((Math.max(s[0][1], s[1][1]) + R) / C);
+    for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) { const key = x + "," + y; let l = grid.get(key); if (!l) grid.set(key, l = []); l.push(k); }
+  });
+  return p => {
+    const q = P(p[0], p[1], lon0), l = grid.get(Math.floor(q[0] / C) + "," + Math.floor(q[1] / C)); if (!l) return false;
+    for (const k of l) { const [a, b] = segs[k], dx = b[0] - a[0], dy = b[1] - a[1], L2 = dx * dx + dy * dy; let t = L2 ? ((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / L2 : 0; t = Math.max(0, Math.min(1, t)); if (Math.hypot(a[0] + t * dx - q[0], a[1] + t * dy - q[1]) <= R) return true; }
+    return false;
+  };
+}
+const COV_MATCH_M = 22, COV_MATCH_SHARE = 0.7, COV_MATCH_MIN = 100;
+const COV_WHY = { osm: "On OpenStreetMap but not in PennDOT records (may be new, private or not accepted)", pd: "In PennDOT records but not on OpenStreetMap" };
+// Roads to confirm: a road is matched when about 70% or more of its length lies within about 22 m of the other source.
+function covConfirm(C, bnd, lat0, lon0) {
+  if (!covUsesPD(C) || !C.roads?.length) return null;
+  const key = C.fetched + "#" + C.roads.length;
+  if (COV.cmemo && COV.cmemo.key === key && COV.cmemo.C === C) return COV.cmemo.res;
+  const P = covProj(lat0), pdRoadsAll = covMainRoads(C);
+  const osm = C.roads.filter(covCounts).map(w => ({ id: w.id, name: covStreetName(w), ref: w.r, cat: isStateRoute(w) ? "state" : "local", lf: null, own: false, p: w.p, named: !!(w.n || w.r) }));
+  const nearPD = lineIndex(pdRoadsAll.map(w => w.p), P, lon0, COV_MATCH_M), nearOSM = lineIndex(osm.map(w => w.p), P, lon0, COV_MATCH_M);
+  const groups = (list, near, side) => {
+    const g = new Map();
+    for (const w of list) {
+      const k = side === "osm" ? (w.named ? `${w.name}|${w.cat}` : `#${w.id}`) : `${w.name}|${w.ref}|${w.cat}`;
+      let x = g.get(k); if (!x) g.set(k, x = { name: w.name, ref: w.ref || "", cat: w.cat, lf: w.lf, m: 0, hit: 0, lines: [] });
+      for (const p of wayPieces(w.p)) {
+        if (!w.own && !inBoundary(p.samples[1], bnd)) continue;
+        x.m += p.m; if (p.samples.filter(near).length >= 2) x.hit += p.m; else x.lines.push(p.line);
+      }
+    }
+    return [...g.values()].filter(x => x.m >= COV_MATCH_MIN && x.hit / x.m < COV_MATCH_SHARE && x.m - x.hit >= COV_MATCH_MIN)
+      .map(x => ({ name: x.name, ref: x.ref, cat: x.cat, lf: x.lf, miles: x.m / M_PER_MI, off: (x.m - x.hit) / M_PER_MI, src: side === "osm" ? "OpenStreetMap" : "PennDOT", why: COV_WHY[side], lines: x.lines }));
+  };
+  const res = [...groups(osm, nearPD, "osm"), ...groups(pdRoadsAll.filter(w => w.cat !== "private"), nearOSM, "pd")].sort((a, b) => b.off - a.off);
+  COV.cmemo = { key, C, res };
+  return res;
+}
 function covCompute() {
-  const C = S.coverage; if (!C || !C.roads?.length || !C.boundary?.length) return null;
-  const drives = S.drives || [], key = [C.fetched, C.roads.length, C.hideState, drives.map(d => d.video + ":" + d.gps.length).join("|")].join("#");
+  const C = S.coverage; if (!C || !C.boundary?.length || !(C.roads?.length || covUsesPD(C))) return null;
+  const f = covFilter(C), drives = S.drives || [], key = [C.fetched, C.roads?.length, f, drives.map(d => d.video + ":" + d.gps.length).join("|")].join("#");
   if (COV.memo && COV.memo.key === key && COV.memo.C === C) return COV.memo.res;
   const bx = bndBox(C.boundary), lat0 = (bx.s + bx.n) / 2, lon0 = (bx.w + bx.e) / 2, idx = trackIndex(drives, lat0, lon0);
-  const pieces = [], streets = new Map(); let total = 0, driven = 0, stateM = 0, stateDriven = 0;
-  for (const w of C.roads) {
-    if (!covCounts(w)) continue;
-    const st = isStateRoute(w), name = covStreetName(w);
+  const pieces = [], streets = new Map(), M = { local: 0, state: 0, private: 0 }, D = { local: 0, state: 0, private: 0 };
+  let total = 0, driven = 0;
+  for (const w of covMainRoads(C)) {
     for (const p of wayPieces(w.p)) {
-      if (!inBoundary(p.samples[1], C.boundary)) continue;
-      const ok = p.samples.filter(idx.near).length >= 2;
-      if (st) { stateM += p.m; if (ok) stateDriven += p.m; }
-      pieces.push({ line: p.line, ok, st, name, m: p.m, way: w.id });
-      if (st && C.hideState) continue;
+      if (!w.own && !inBoundary(p.samples[1], C.boundary)) continue;
+      const ok = p.samples.filter(idx.near).length >= 2, show = covShows(f, w.cat);
+      M[w.cat] += p.m; if (ok) D[w.cat] += p.m;
+      if (w.cat === "private") continue;
+      pieces.push({ line: p.line, ok, st: w.cat === "state", show, name: w.name, m: p.m, way: w.id });
+      if (!show) continue;
       total += p.m; if (ok) driven += p.m;
-      let g = streets.get(name); if (!g) streets.set(name, g = { name, total: 0, missed: 0, lines: [], state: st });
+      const k = `${w.name}|${w.ref}|${w.cat}`;
+      let g = streets.get(k); if (!g) streets.set(k, g = { name: w.name, ref: w.ref || "", lf: w.lf, src: w.src, cat: w.cat, total: 0, missed: 0, lines: [] });
       g.total += p.m; if (!ok) { g.missed += p.m; g.lines.push(p.line); }
     }
   }
+  let osmM = 0;
+  if (C.roads?.length) for (const w of C.roads) if (covCounts(w)) for (const p of wayPieces(w.p)) if (inBoundary(p.samples[1], C.boundary)) osmM += p.m;
   const missed = [...streets.values()].filter(g => g.missed >= 40).sort((a, b) => b.missed - a.missed)
-    .map(g => ({ name: g.name, missed: g.missed / M_PER_MI, total: g.total / M_PER_MI, state: g.state, lines: g.lines }));
-  const res = { total: total / M_PER_MI, driven: driven / M_PER_MI, pct: total ? driven / total * 100 : 0, missed, pieces, stateMiles: stateM / M_PER_MI, stateDriven: stateDriven / M_PER_MI,
-    hideState: !!C.hideState, place: C.place, fetched: C.fetched, attribution: C.attribution || COV_ATTR, drivesUsed: drives.filter(d => d.gps.length).length };
+    .map(g => ({ name: g.name, ref: g.ref, lf: g.lf, src: g.src, cat: g.cat, state: g.cat === "state", missed: g.missed / M_PER_MI, total: g.total / M_PER_MI, lines: g.lines }));
+  const confirmAll = covConfirm(C, C.boundary, lat0, lon0), confirm = confirmAll ? confirmAll.filter(x => covShows(f, x.cat)) : null;
+  const pd = covUsesPD(C);
+  const res = { total: total / M_PER_MI, driven: driven / M_PER_MI, pct: total ? driven / total * 100 : 0, missed, pieces, filter: f, hideState: f === "local",
+    localMiles: M.local / M_PER_MI, stateMiles: M.state / M_PER_MI, localDriven: D.local / M_PER_MI, stateDriven: D.state / M_PER_MI, osmMiles: osmM / M_PER_MI, privateMiles: M.private / M_PER_MI,
+    main: pd ? "PennDOT" : "OpenStreetMap", pd, osm: !!C.roads?.length, pdErr: C.pdErr || "", osmErr: C.osmErr || "", confirm,
+    place: C.place, fetched: C.fetched, attribution: covAttr(C), drivesUsed: drives.filter(d => d.gps.length).length };
   COV.memo = { key, C, res };
   return res;
 }
+function covAttr(C) { return covUsesPD(C) ? (C.roads?.length ? PD.attr : PD.attrOnly) : C?.attribution || COV_ATTR; }
 const covMi = n => (Math.round(n * 10) / 10).toFixed(1);
+const COV_FILTER_NAME = { local: "local roads", state: "state roads", all: "all roads" };
 function covLine(res) { return `${covMi(res.driven)} of ${covMi(res.total)} miles driven (${Math.round(res.pct)}%)`; }
+// One plain sentence on where the road list came from, including any fallback.
+function covSourceNote(r) {
+  if (r.pd && r.osm) return "Road list from PennDOT records, checked against OpenStreetMap.";
+  if (r.pd) return `Road list from PennDOT records. ${r.osmErr ? "OpenStreetMap didn't answer, so there is no Roads to confirm list this time." : ""}`.trim();
+  if (r.pdErr) return "PennDOT road records couldn't be reached, so this check uses OpenStreetMap only.";
+  return "Road list from OpenStreetMap.";
+}
 // Plain summary for the report, Excel and the package: no geometry.
 function covSummary() {
   const r = covCompute(); if (!r) return null;
-  return { line: covLine(r), total: r.total, driven: r.driven, pct: r.pct, notDriven: Math.max(0, r.total - r.driven), hideState: r.hideState, stateMiles: r.stateMiles,
-    place: r.place?.display || r.place?.name || "", fetched: r.fetched, attribution: r.attribution, missed: r.missed.map(m => ({ name: m.name, missed: m.missed, total: m.total, state: m.state })) };
+  const strip = x => ({ name: x.name, ref: x.ref || "", lf: x.lf, src: x.src, cat: x.cat, state: x.cat === "state", missed: x.missed, total: x.total });
+  return { line: covLine(r), total: r.total, driven: r.driven, pct: r.pct, notDriven: Math.max(0, r.total - r.driven), hideState: r.hideState, filter: r.filter, filterName: COV_FILTER_NAME[r.filter],
+    localMiles: r.localMiles, stateMiles: r.stateMiles, osmMiles: r.osmMiles, privateMiles: r.privateMiles || 0, main: r.main, pd: r.pd, osm: r.osm, pdErr: r.pdErr, osmErr: r.osmErr, note: covSourceNote(r),
+    place: r.place?.display || r.place?.name || "", fetched: r.fetched, attribution: r.attribution, missed: r.missed.map(strip),
+    confirm: r.confirm ? r.confirm.map(x => ({ name: x.name, ref: x.ref, cat: x.cat, lf: x.lf, src: x.src, why: x.why, miles: x.miles, off: x.off })) : null };
 }
+// The route number and flags for one road, as short labels.
+function covTags(x) { return [x.ref, x.cat === "state" ? "State" : x.src === "PennDOT" ? "Local" : "", x.lf === true ? "Liquid Fuels" : x.lf === false ? "Not Liquid Fuels" : ""].filter(Boolean); }
 
 /* ---------- fetching ---------- */
 function covPlaceName() { return String(S.project.municipality || "").replace(/\s*\([^)]*\)\s*/g, " ").trim(); }
@@ -139,9 +213,12 @@ async function areaFind(loud, showAll) {
   if (!name) { if (loud) { AREA.msg = { t: "err", text: "Type the name of the municipality first, for example Winfield Township." }; done(); } return; }
   if (AREA.busy) return;
   AREA.tried.add(q); AREA.busy = true; AREA.msg = null; AREA.matches = []; done();
-  let list = [];
-  try { list = await placeSearch(q); }
-  catch (e) { console.warn(e); AREA.busy = false; if (loud) AREA.msg = { t: "err", text: `Couldn't reach the map lookup for ${q}. Check the internet connection. You can keep going and find it later.` }; done(); return; }
+  let list = [], pdList = [];
+  // In Pennsylvania, try PennDOT's municipal boundaries first. Nominatim (OpenStreetMap) is the fallback.
+  if (isPA()) { try { pdList = await pdMuniFind(name, undefined, showAll); } catch (e) { console.warn(e); } }
+  if (pdList.length === 1 && !showAll) { AREA.busy = false; setArea(pdList[0], q, true); done(); return; }
+  try { list = [...pdList, ...await placeSearch(q)]; }
+  catch (e) { console.warn(e); if (pdList.length) list = pdList; else { AREA.busy = false; if (loud) AREA.msg = { t: "err", text: `Couldn't reach the map lookup for ${q}. Check the internet connection. You can keep going and find it later.` }; done(); return; } }
   AREA.busy = false;
   if (!list.length) { if (loud) AREA.msg = { t: "err", text: `No boundary was found for ${q}. Check the spelling, the county and the state. You can keep going without it.` }; done(); return; }
   const best = bestMatch(list, name);
@@ -152,7 +229,7 @@ async function areaFind(loud, showAll) {
 }
 function setArea(x, q, quiet) {
   if (!x || !x.boundary) return;
-  S.area = { name: x.name || "", display: x.display || x.name || "", osm: x.osm || "", type: x.type || "", q: q || covQuery(), fetched: new Date().toISOString(), boundary: x.boundary };
+  S.area = { name: x.name || "", display: x.display || x.name || "", osm: x.osm || "", type: x.type || "", q: q || covQuery(), fetched: new Date().toISOString(), boundary: x.boundary, pd: x.pd || null };
   if (S.coverage && S.coverage.place?.kind !== "box" && S.coverage.place?.osm && x.osm && S.coverage.place.osm !== x.osm) { S.coverage = null; COV.memo = null; }
   MAP.fitKey = null; persist();
   if (!quiet) { if (typeof areaRefreshMsg === "function") areaRefreshMsg(); rMap(); if (typeof renderStepper === "function") renderStepper(); }
@@ -160,7 +237,7 @@ function setArea(x, q, quiet) {
 function nameCore(s) { return String(s || "").toLowerCase().replace(/\b(township|borough|city|town|village|of|the|twp|boro)\b/g, "").replace(/[^a-z]/g, ""); }
 async function overpassRoads(bx) {
   const hw = COV_HW.join("|");
-  const q = `[out:json][timeout:90];way["highway"~"^(${hw})$"]["access"!~"^(private|no)$"]["service"!~"^(driveway|parking_aisle|parking|drive-through)$"]["area"!="yes"](${bx.s},${bx.w},${bx.n},${bx.e});out tags geom;`;
+  const q = `[out:json][timeout:90];way["highway"~"^(${hw})$"]["access"!~"^(private|no)$"]["service"!~"^(driveway|parking_aisle|parking|drive-through)$"]["area"!="yes"](${bx.s},${bx.w},${bx.n},${bx.e});out tags geom;nwr["amenity"="townhall"](${bx.s},${bx.w},${bx.n},${bx.e});out center tags;`;
   let last = null;
   for (const url of OVERPASS) {
     try {
@@ -180,22 +257,58 @@ function compactRoads(elements, bnd) {
     .map(e => ({ id: e.id, n: String(e.tags.name || ""), r: String(e.tags.ref || ""), h: e.tags.highway, s: String(e.tags.service || ""), p: e.geometry.map(g => [r6(g.lat), r6(g.lon)]) }))
     .filter(covCounts).filter(w => wayPieces(w.p).some(p => inBoundary(p.samples[1], bnd)));
 }
-async function covLoadRoads(place) {
-  COV.busy = true; COV.msg = { t: "info", text: `Getting the public road network for ${place.name}. This can take up to a minute.` }; covRefreshPanel();
+// The municipal building, when OpenStreetMap has it inside the boundary. Used as the default start of the drive days.
+function townHall(elements, place) {
+  const core = nameCore(place.name);
+  const list = elements.filter(e => e.tags?.amenity === "townhall").map(e => ({ lat: e.lat ?? e.center?.lat, lon: e.lon ?? e.center?.lon, name: String(e.tags.name || "Municipal building") }))
+    .filter(h => Number.isFinite(h.lat) && Number.isFinite(h.lon) && inBoundary([h.lat, h.lon], place.boundary));
+  if (!list.length) return null;
+  const h = list.find(x => core && nameCore(x.name).includes(core)) || list[0];
+  return { lat: Math.round(h.lat * 1e6) / 1e6, lon: Math.round(h.lon * 1e6) / 1e6, name: h.name };
+}
+// Fallback when Overpass doesn't answer: ask Nominatim for a town hall inside the boundary.
+async function townHallSearch(place) {
   try {
-    const { elements, host } = await overpassRoads(bndBox(place.boundary));
-    const roads = compactRoads(elements, place.boundary);
-    if (!roads.length) throw new Error("No public roads were found inside that boundary");
-    S.coverage = { v: 1, fetched: new Date().toISOString(), attribution: COV_ATTR, source: `OpenStreetMap, boundary from Nominatim, roads from ${host}`,
-      place: { name: place.name, display: place.display || place.name, osm: place.osm || "", kind: place.kind || "boundary" }, boundary: place.boundary, roads, hideState: S.coverage?.hideState ?? true };
-    COV.memo = null; MAP.vis = { ...(MAP.vis || {}), cov: true }; COV.fit = true;
+    const bx = bndBox(place.boundary);
+    const url = "https://nominatim.openstreetmap.org/search?" + new URLSearchParams({ q: "town hall", format: "jsonv2", viewbox: `${bx.w},${bx.n},${bx.e},${bx.s}`, bounded: "1", limit: "10", "accept-language": "en" });
+    const r = await fetchTimeout(url, { headers: { Accept: "application/json" } }, 15000); if (!r.ok) return null;
+    const list = await r.json();
+    const els = (Array.isArray(list) ? list : []).filter(x => x.type === "townhall").map(x => ({ lat: +x.lat, lon: +x.lon, tags: { amenity: "townhall", name: x.name || "" } }));
+    return townHall(els, place);
+  } catch (e) { return null; }
+}
+async function covLoadRoads(place) {
+  const pa = isPA();
+  COV.busy = true; COV.msg = { t: "info", text: pa ? `Getting the road lists for ${place.name} from PennDOT and OpenStreetMap. This can take up to a minute.` : `Getting the public road network for ${place.name}. This can take up to a minute.` }; covRefreshPanel();
+  try {
+    // In Pennsylvania, PennDOT's municipal boundary is the official one. Use it when the name points to one municipality.
+    if (pa && (place.kind || "boundary") === "boundary" && !place.pd && !place.pick) {
+      try { const m = await pdMuniFind(); if (m.length) place = { ...m[0], kind: "boundary" }; } catch (e) { console.warn(e); }
+    }
+    const [pdR, osmR] = await Promise.allSettled([
+      pa ? pdRoads(place.boundary, place.pd?.code).then(r => { if (!r.local.length && !r.state.length) throw new Error("PennDOT has no roads inside this boundary"); return r; }) : Promise.resolve(null),
+      overpassRoads(bndBox(place.boundary)).then(({ elements, host }) => ({ roads: compactRoads(elements, place.boundary), host, hall: townHall(elements, place) })),
+    ]);
+    const pd = pdR.status === "fulfilled" ? pdR.value : null, osm = osmR.status === "fulfilled" && osmR.value.roads.length ? osmR.value : null;
+    if (pdR.status === "rejected") console.warn(pdR.reason);
+    if (osmR.status === "rejected") console.warn(osmR.reason);
+    if (!pd && !osm) throw (osmR.status === "rejected" ? osmR.reason : new Error("No public roads were found inside that boundary"));
+    const pdErr = pa && !pd ? String(pdR.reason?.message || "PennDOT did not answer") : "", osmErr = !osm ? String(osmR.reason?.message || "No OpenStreetMap roads") : "";
+    const prev = S.coverage;
+    S.coverage = { v: 2, fetched: new Date().toISOString(), attribution: pd ? (osm ? PD.attr : PD.attrOnly) : COV_ATTR,
+      source: [pd ? `PennDOT local roads and RMS state roads${place.pd ? `, boundary from PennDOT (${place.pd.code})` : ""}` : "", osm ? `OpenStreetMap roads from ${osm.host}` : ""].filter(Boolean).join("; "),
+      place: { name: place.name, display: place.display || place.name, osm: place.osm || "", kind: place.kind || "boundary", pd: place.pd?.code || "" }, boundary: place.boundary,
+      roads: osm ? osm.roads : [], pd: pd ? { local: pd.local, state: pd.state, muni: place.pd?.code || "" } : null, pdErr, osmErr,
+      filter: covFilter(prev), hall: osm?.hall || (osm ? null : await townHallSearch(place)) };
+    COV.memo = null; COV.cmemo = null; MAP.vis = { ...(MAP.vis || {}), cov: true }; COV.fit = true;
     const inside = (S.drives || []).some(d => d.gps.some(g => inBoundary([g[1], g[2]], place.boundary)));
     COV.msg = (S.drives || []).some(d => d.gps.length) && !inside
       ? { t: "err", text: `None of the drive GPS falls inside ${place.display || place.name}. This may be the wrong place. Pick another match or draw a box around the area.`, offer: true }
       : null;
-    if ((place.kind || "boundary") === "boundary" && (!S.area || S.area.osm !== place.osm)) S.area = { name: place.name || "", display: place.display || place.name || "", osm: place.osm || "", type: place.type || "", q: covQuery(), fetched: new Date().toISOString(), boundary: place.boundary };
+    if ((place.kind || "boundary") === "boundary" && (!S.area || S.area.osm !== place.osm)) S.area = { name: place.name || "", display: place.display || place.name || "", osm: place.osm || "", type: place.type || "", q: covQuery(), fetched: new Date().toISOString(), boundary: place.boundary, pd: place.pd || null };
     MAP.fitKey = null;
-    persist(); toast(`Coverage checked: ${roads.length} road pieces from OpenStreetMap`);
+    persist();
+    toast(pd && osm ? "Coverage checked with PennDOT records and OpenStreetMap" : pd ? "Coverage checked with PennDOT records. OpenStreetMap didn't answer." : pa ? "Coverage checked with OpenStreetMap only. PennDOT didn't answer." : `Coverage checked: ${osm.roads.length} road pieces from OpenStreetMap`, 4000);
   } catch (e) {
     console.warn(e);
     COV.msg = { t: "err", text: `Couldn't get the road network (${e.message}). The road data service may be busy. Try again in a few minutes.`, retry: place, offer: true };
@@ -236,7 +349,7 @@ function covLayer(m) {
   // Merge runs of pieces on the same way with the same status, so the map stays light.
   const runs = []; let cur = null;
   for (const p of res.pieces) {
-    if (p.st && res.hideState) { cur = null; continue; }
+    if (!p.show) { cur = null; continue; }
     if (cur && cur.way === p.way && cur.ok === p.ok) cur.line.push(...p.line.slice(1)); else runs.push(cur = { way: p.way, ok: p.ok, name: p.name, line: p.line.slice() });
   }
   runs.filter(r => r.ok).forEach(r => L.polyline(r.line, { pane, color: "#7f97ad", weight: 2.5, opacity: .9 }).addTo(g));
@@ -244,30 +357,49 @@ function covLayer(m) {
   const bx = bndBox(C.boundary);
   return { g, res, bounds: L.latLngBounds([bx.s, bx.w], [bx.n, bx.e]) };
 }
+function covTagHTML(x) { return covTags(x).map(t => `<span class="rtag ${t === "Liquid Fuels" ? "lf" : t === "State" ? "st" : ""}">${esc(t)}</span>`).join(""); }
 function covPanelHTML() {
   const res = covCompute(), C = S.coverage, m = COV.msg;
   const msg = m ? `<div class="note ${m.t === "err" ? "cov-err" : ""}" role="status" style="margin:8px 0">${esc(m.text)}${COV.busy ? ` <span class="spin" aria-hidden="true"></span>` : ""}
     ${m.retry ? `<div style="margin-top:6px"><button class="btn sm" id="covRetry">Try again</button></div>` : ""}</div>` : "";
   const picks = (m?.offer || COV.pick) && COV.matches.length ? `<div class="small" style="margin:6px 0 4px"><b>Matches from the boundary lookup</b></div><div class="cov-picks">${COV.matches.map((x, i) => `<button class="cov-pick" data-pick="${i}">${esc(x.display)}<span class="muted"> · ${esc(x.type)}</span></button>`).join("")}</div>` : "";
   const draw = m?.offer || COV.pick ? `<div class="row" style="margin-top:8px"><button class="btn sec sm" id="covDraw">${COV.drawing ? "Cancel drawing" : "Draw a box on the map"}</button></div>${COV.drawing ? `<p class="small">${COV.corner ? "Now click the opposite corner." : "Click one corner of the area, then the opposite corner."}</p>` : ""}` : "";
-  if (!res) return `<h3>Coverage</h3><p class="small muted" style="margin:0">Check coverage gets the municipal boundary and public roads from OpenStreetMap and shows which roads no drive has covered yet.</p>${msg}${picks}${draw}`;
-  const notDriven = Math.max(0, res.total - res.driven);
+  const pa = isPA();
+  if (!res) return `<h3>Coverage</h3><p class="small muted" style="margin:0">${pa ? "Check coverage gets the municipal boundary and the public road list from PennDOT records, checks it against OpenStreetMap, and shows which roads no drive has covered yet." : "Check coverage gets the municipal boundary and public roads from OpenStreetMap and shows which roads no drive has covered yet."}</p>${msg}${picks}${draw}`;
+  const notDriven = Math.max(0, res.total - res.driven), fname = COV_FILTER_NAME[res.filter];
+  const warn = res.pdErr && pa ? `<div class="note cov-warn" role="status"><b>PennDOT road records couldn't be reached</b>, so this check uses OpenStreetMap only. State and local roads are guessed from route numbers. Tap <b>Refresh</b> later to try PennDOT again.</div>`
+    : res.pd && res.osmErr ? `<div class="note cov-warn" role="status"><b>OpenStreetMap didn't answer</b>, so the Roads to confirm list isn't available this time. Coverage uses PennDOT records. Tap <b>Refresh</b> later to try again.</div>` : "";
+  const seg = [["local", "Local only", res.localMiles], ["all", "All", res.localMiles + res.stateMiles], ["state", "State only", res.stateMiles]];
+  const conf = res.confirm, nConf = conf ? conf.length : 0, showAllC = COV.allConfirm, confShown = conf ? (showAllC ? conf : conf.slice(0, 8)) : [];
   return `<h3>Coverage</h3>
     <div class="cov-big">${covLine(res)}</div>
-    <div class="small muted">${notDriven >= .05 ? `${covMi(notDriven)} miles not driven on ${res.missed.length} street${res.missed.length === 1 ? "" : "s"}.` : "Every public road has been driven."} A road counts as driven within about 50 ft of a drive GPS point.</div>
+    <div class="small muted">${notDriven >= .05 ? `${covMi(notDriven)} miles of ${fname} not driven on ${res.missed.length} street${res.missed.length === 1 ? "" : "s"}.` : `Every one of the ${fname} has been driven.`} A road counts as driven within about 50 ft of a drive GPS point.</div>
+    <div class="small cov-src">${esc(covSourceNote(res))}</div>
+    ${warn}
+    <div class="small" style="margin:12px 0 4px"><b>Which roads to count</b></div>
+    <div class="seg3 cov-filter" role="group" aria-label="Which roads to count">${seg.map(([k, l, mi_]) => `<button type="button" class="${res.filter === k ? "on" : ""}" data-covf="${k}" aria-pressed="${res.filter === k}">${l}<span>${covMi(mi_)} mi</span></button>`).join("")}</div>
+    <div class="small muted" style="margin-top:6px">${res.pd ? "Local roads are the municipality's own roads in PennDOT's local road records. State roads are the ones PennDOT maintains." : "In PA, roads with an SR or PA number, and numbered primary, secondary and tertiary roads, are usually PennDOT's."}</div>
     <div class="legend" style="margin-top:8px"><div><span class="sw covmiss"></span>Not driven</div><div><span class="sw covok"></span>Driven</div><div><span class="sw covbnd"></span>Boundary</div></div>
-    <label class="small cov-tog"><input type="checkbox" id="covState" ${res.hideState ? "checked" : ""}> Hide state routes${res.stateMiles >= .05 ? ` (${covMi(res.stateMiles)} mi)` : ""}</label>
-    <div class="small muted">In PA, roads with an SR or PA number, and numbered primary, secondary and tertiary roads, are usually PennDOT's.</div>
     ${msg}${picks}${draw}
-    ${res.missed.length ? `<div class="small" style="margin:12px 0 4px"><b>Streets not driven</b> <span class="muted">· miles missed</span></div><div class="cov-list">${res.missed.map((x, i) => `<button class="cov-st" data-st="${i}"><span>${esc(x.name)}${x.state ? ' <span class="muted">(state)</span>' : ""}</span><b>${mi(x.missed)}</b></button>`).join("")}</div>` : ""}
+    ${res.missed.length ? `<div class="small" style="margin:12px 0 4px"><b>Streets not driven</b> <span class="muted">· miles missed</span></div><div class="cov-list">${res.missed.map((x, i) => `<button class="cov-st" data-st="${i}"><span class="cs-n">${esc(x.name)}<span class="cs-t">${covTagHTML(x)}</span></span><b>${mi(x.missed)}</b></button>`).join("")}</div>` : ""}
+    ${conf ? `<div class="cov-conf"><div class="small" style="margin:14px 0 2px"><b>Roads to confirm</b> <span class="muted">· ${nConf ? `${nConf} found` : "none"}</span></div>
+      <div class="small muted" style="margin-bottom:6px">${nConf ? "These roads are in one source but not the other. Check them on the ground or with the road superintendent before relying on the numbers." : "PennDOT records and OpenStreetMap agree on every road in the municipality."}</div>
+      ${nConf ? `<div class="cov-list">${confShown.map((x, i) => `<button class="cov-st cov-cf" data-cf="${i}"><span class="cs-n">${esc(x.name)}<span class="cs-t">${covTagHTML(x)}</span><span class="cs-why">${esc(x.why)}</span></span><b>${mi(x.off)}</b></button>`).join("")}</div>
+      ${nConf > 8 ? `<button type="button" class="linkbtn" id="covAllConf">${showAllC ? "Show fewer" : `Show all ${nConf}`}</button>` : ""}` : ""}</div>` : ""}
     <div class="small muted" style="margin-top:10px">${esc(C.place?.display || C.place?.name || "")}. Fetched ${new Date(C.fetched).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" })}.</div>
-    <div class="small muted">${esc(C.attribution || COV_ATTR)}</div>
+    <div class="small muted">${esc(res.attribution)}</div>
+    ${res.pd || res.osm ? `<div class="small muted">Miles inside the boundary: ${res.pd ? `PennDOT local ${covMi(res.localMiles)}, PennDOT state ${covMi(res.stateMiles)}` : `local ${covMi(res.localMiles)}, state ${covMi(res.stateMiles)}`}${res.osm ? `, OpenStreetMap ${covMi(res.osmMiles)}` : ""}.${res.privateMiles >= 0.05 ? ` PennDOT also lists ${covMi(res.privateMiles)} mi of private or unowned roads, not counted.` : ""}</div>` : ""}
     <div class="row" style="margin-top:8px"><button class="btn sec sm" id="covRefresh" ${COV.busy ? "disabled" : ""}>Refresh</button><button class="btn sec sm" id="covWrong">Wrong place?</button></div>`;
 }
 function covRefreshPanel() { const p = $("#covPanel"); if (p) { p.innerHTML = covPanelHTML(); covBindPanel(); } const b = $("#bCov"); if (b) { b.disabled = COV.busy; b.textContent = COV.busy ? "Checking..." : "Check coverage"; } const o = $("#bCovOver"); if (o && COV.busy) o.closest(".map-over").hidden = true; }
 function covBindPanel() {
   const res = covCompute();
-  const st = $("#covState"); if (st) st.onchange = e => { S.coverage.hideState = e.target.checked; COV.memo = null; persist(); rMap(); };
+  $$("[data-covf]").forEach(b => b.onclick = () => { S.coverage.filter = b.dataset.covf; S.coverage.hideState = b.dataset.covf === "local"; COV.memo = null; persist(); rMap(); });
+  const ac = $("#covAllConf"); if (ac) ac.onclick = () => { COV.allConfirm = !COV.allConfirm; covRefreshPanel(); };
+  const hl = x => { if (!x || !MAP.map || !x.lines.length) return; MAP.map.fitBounds(L.latLngBounds(x.lines.flat()).pad(0.25), { maxZoom: 17 });
+    if (COV.hl) COV.hl.remove(); COV.hl = L.layerGroup(x.lines.map(l => L.polyline(l, { pane: "coverage", color: "#FFD400", weight: 11, opacity: .55 }))).addTo(MAP.map);
+    const mh = $("#bigMap"); if (mh && window.innerWidth < 900) mh.scrollIntoView({ block: "center", behavior: "smooth" }); };
+  $$("[data-cf]").forEach(b => b.onclick = () => hl(res?.confirm?.[+b.dataset.cf]));
   const rf = $("#covRefresh"); if (rf) rf.onclick = () => covCheck(true);
   const rt = $("#covRetry"); if (rt) rt.onclick = () => covLoadRoads(COV.msg.retry);
   const wr = $("#covWrong"); if (wr) wr.onclick = async () => {
@@ -277,9 +409,8 @@ function covBindPanel() {
     covRefreshPanel();
   };
   const dr = $("#covDraw"); if (dr) dr.onclick = () => { COV.drawing = !COV.drawing; COV.corner = null; rMap(); };
-  $$("[data-pick]").forEach(b => b.onclick = () => { const x = COV.matches[+b.dataset.pick]; COV.pick = false; covLoadRoads({ ...x, kind: "boundary" }); });
-  $$("[data-st]").forEach(b => b.onclick = () => { const x = res?.missed[+b.dataset.st]; if (!x || !MAP.map) return; MAP.map.fitBounds(L.latLngBounds(x.lines.flat()).pad(0.25), { maxZoom: 17 });
-    if (COV.hl) COV.hl.remove(); COV.hl = L.layerGroup(x.lines.map(l => L.polyline(l, { pane: "coverage", color: "#FFD400", weight: 11, opacity: .55 }))).addTo(MAP.map); });
+  $$("[data-pick]").forEach(b => b.onclick = () => { const x = COV.matches[+b.dataset.pick]; COV.pick = false; covLoadRoads({ ...x, kind: "boundary", pick: true }); });
+  $$("[data-st]").forEach(b => b.onclick = () => hl(res?.missed[+b.dataset.st]));
 }
 function covMountDraw(m) {
   if (!COV.drawing) return;
@@ -290,3 +421,17 @@ function covMountDraw(m) {
     covUseBox(COV.corner, e.latlng);
   });
 }
+
+/* ---------- words and rows for the report, Excel and the HTML report ---------- */
+function covMethodText(cv) {
+  const place = cv.place || "the municipality";
+  let t = `${cv.line}, counting ${cv.filterName}. A road counts as driven where it lies within about 50 ft of a drive GPS point. `;
+  if (cv.pd) t += `The road list comes from PennDOT records for ${place}${cv.osm ? ", checked against OpenStreetMap" : ""}. Inside the boundary PennDOT lists ${covMi(cv.localMiles)} miles of local roads and ${covMi(cv.stateMiles)} miles of state roads${cv.osm ? `, and OpenStreetMap shows ${covMi(cv.osmMiles)} miles of public roads` : ""}.${cv.privateMiles >= 0.05 ? ` PennDOT also lists ${covMi(cv.privateMiles)} miles of private or unowned roads with no township route number; these are not counted.` : ""}`;
+  else t += `Public roads come from OpenStreetMap for ${place}${cv.filter === "local" ? `, with state routes left out (${covMi(cv.stateMiles)} mi)` : ""}.${cv.pdErr ? " PennDOT road records couldn't be reached when the check ran, so state and local roads are told apart by their route numbers." : ""}`;
+  if (cv.pd && cv.osmErr) t += " OpenStreetMap didn't answer when the check ran, so there is no Roads to confirm list.";
+  return t;
+}
+const covYesNo = v => (v === true ? "Yes" : v === false ? "No" : "");
+const covKind = x => (x.cat === "state" ? "State" : "Local");
+function covMissedRows(cv) { return cv.missed.map(x => [x.name, x.ref || "", covKind(x), covYesNo(x.lf), x.src || "", x.missed, x.total]); }
+function covConfirmRows(cv) { return (cv.confirm || []).map(x => [x.name, x.ref || "", covKind(x), x.why, x.off]); }

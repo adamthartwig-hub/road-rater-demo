@@ -49,19 +49,22 @@ function names(m) { const d = new Date(m.started), p = n => String(n).padStart(2
 function driveFile(m) {
   if (m.walk) return { type: "road-rater-drive", v: 1, walk: true, video: "", municipality: m.muni, driver: m.driver, started: m.started, duration: r1(m.duration || 0), practice: !!m.practice, gps: m.gps, segments: [], flags: m.flags, assets: m.assets || [] };
   return { type: "road-rater-drive", v: 1, video: names(m).video, municipality: m.muni, driver: m.driver, started: m.started, duration: r1(m.duration || 0), practice: !!m.practice,
-    gps: m.gps, segments: m.segs.map(s => ({ id: s.id || "", code: s.code || "", road: s.road, limits: s.limits || "", start: r1(s.start), end: s.end == null ? r1(m.duration || s.start) : r1(s.end) })), flags: m.flags, assets: m.assets || [] };
+    gps: m.gps, segments: m.segs.map(s => ({ id: s.id || "", code: s.code || "", road: s.road, limits: s.limits || "", start: r1(s.start), end: s.end == null ? r1(m.duration || s.start) : r1(s.end), ...(s.auto ? { auto: true } : {}) })), flags: m.flags, assets: m.assets || [] };
 }
 
 function tagCount(m) { const a = m.assets || [], sg = a.filter(x => x.type === "sign").length, il = a.length - sg, p = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`; return [p(sg, "sign"), p(il, "inlet"), p(m.flags.length, "road issue")].join(" · "); }
 /* ---------- start screen ---------- */
 function loadPrefs() { try { const p = JSON.parse(self["local"+"Storage"].getItem("rrcap") || "{}"); $("#cMun").value = p.muni || ""; $("#cDriver").value = p.driver || ""; if (p.qual) $("#cQual").value = p.qual; if (Array.isArray(p.list)) C.list = p.list; } catch {} listInfo(); }
-function savePrefs() { self["local"+"Storage"].setItem("rrcap", JSON.stringify({ muni: $("#cMun").value.trim(), driver: $("#cDriver").value.trim(), qual: $("#cQual").value, list: C.list })); }
+function savePrefs() { self["local"+"Storage"].setItem("rrcap", JSON.stringify({ muni: $("#cMun").value.trim(), driver: $("#cDriver").value.trim(), qual: $("#cQual").value, list: C.list.filter(x => !x.plan) })); }
 function listInfo() { $("#listInfo").textContent = C.list.length ? `${C.list.length} streets loaded. Pick them from the list as you drive.` : "No list loaded. You can still name each street as you drive."; }
 $("#bList").onclick = () => $("#listIn").click();
 $("#listIn").onchange = async e => {
   const f = e.target.files[0]; e.target.value = ""; if (!f) return;
   try {
     const d = JSON.parse(await f.text());
+    // A drive plan file, or a project file with a plan in it.
+    const pf = planValid(d) ? d : planFromProject(d);
+    if (pf && planValid(pf)) { planSet(pf); toast(`Drive plan loaded: ${pf.days.length} ${pf.days.length === 1 ? "day" : "days"}`); return; }
     const segs = Array.isArray(d.segments) ? d.segments : [];
     C.list = segs.filter(s => s && s.road).map(s => ({ id: String(s.id || ""), code: String(s.code || ""), road: String(s.road), limits: String(s.limits || [s.from, s.to].filter(Boolean).join(" to ")), filmed: !!s.video }));
     if (d.project?.municipality && !$("#cMun").value) $("#cMun").value = d.project.municipality;
@@ -176,7 +179,7 @@ $("#bOpenCam").onclick = async () => {
   $("#pv").srcObject = C.stream;
   C.practice = $("#cPractice").checked;
   $("#scrStart").classList.remove("on"); $("#scrDrive").classList.add("on");
-  startGPS(); keepAwake();
+  planDriveStart(); startGPS(); keepAwake();
   $("#gpsTxt").textContent = C.practice ? "Practice GPS ready" : "Waiting for GPS…";
 };
 function keepAwake() { if ("wakeLock" in navigator) navigator.wakeLock.request("screen").then(w => C.wake = w).catch(() => {}); }
@@ -196,7 +199,7 @@ function startRec() {
   C.meta = meta;
   C.rec.ondataavailable = e => { if (e.data && e.data.size) { putChunk(C.id, C.chunk++, e.data); putDrive(meta()).catch(() => {}); } };
   C.rec.onstart = () => {
-    C.t0 = Date.now(); C.recording = true; putDrive(meta());
+    C.t0 = Date.now(); C.recording = true; putDrive(meta()); if (PL.ix) PL.mt = RRM.matcher(PL.ix);
     $("#recDot").classList.add("on"); $("#bRec").textContent = "Stop recording"; $("#bRec").classList.add("on");
     $("#bStreet").disabled = false; $("#bFlag").disabled = false; $("#bStop").textContent = "Stop drive";
     C.timer = setInterval(() => $("#recTime").textContent = fmt(now()), 500);
@@ -235,11 +238,21 @@ function onPos(lat, lon, acc, spd) {
   if (spd == null && C.last && t > C.last[0]) p[4] = r1(dist(C.last, p) / (t - C.last[0]));
   C.last = p;
   if (C.recording || C.walking) { const prev = C.gps[C.gps.length - 1]; if (!prev || t - prev[0] >= 0.9) C.gps.push(p); }
+  if (!C.walking) planOnPos(p);
   if (C.walking) { walkGps(p); if (C.avg) { if (p[3] <= 30) C.avg.s.push(p); drawAvg(); } return; }
   $("#spd").textContent = p[4] == null ? "–" : Math.round(p[4] * 2.237);
   $("#gpsTxt").textContent = `${C.practice ? "Practice GPS" : "GPS"} ±${p[3]} m${C.recording ? ` · ${C.gps.length} points · ${trackMiles(C.gps).toFixed(2)} mi` : ""}`;
 }
 function startGPS() {
+  const path = C.practice && !C.walking ? planSimPath() : null;
+  if (path) {
+    // Practice with a plan: follow today's planned streets at about 18 mph, with a little GPS noise.
+    const K = Math.PI / 180, legs = []; for (let i = 1; i < path.length; i++) { const a = path[i - 1], b = path[i]; legs.push({ a, b, L: Math.hypot((b[0] - a[0]) * 111320, (b[1] - a[1]) * 111320 * Math.cos(a[0] * K)) }); }
+    let li = 0, off = 0; const v = 8;
+    C.sim = setInterval(() => { off += v; while (li < legs.length && off > legs[li].L) { off -= legs[li].L; li++; } if (li >= legs.length) { li = 0; off = 0; }
+      const g = legs[li], f = g.L ? off / g.L : 0, j = 3 / 111320; onPos(g.a[0] + (g.b[0] - g.a[0]) * f + (Math.random() - .5) * j, g.a[1] + (g.b[1] - g.a[1]) * f + (Math.random() - .5) * j, 5, v); }, 1000);
+    return;
+  }
   if (C.practice) {
     let lat = 40.7537, lon = -79.8178, hdg = 90, n = 0;
     const go = () => { C.sim = setInterval(() => { n++; if (n % 35 === 0) hdg = (hdg + (Math.random() < .5 ? 90 : -90) + 360) % 360; const walk = C.walking, v = walk ? (C.avg ? 0 : 1.3) : 8 + Math.random() * 3, k = Math.PI / 180; lat += v * Math.cos(hdg * k) / 111320; lon += v * Math.sin(hdg * k) / (111320 * Math.cos(lat * k));
@@ -257,7 +270,8 @@ function stopGPS() { if (C.watch != null) navigator.geolocation.clearWatch(C.wat
 /* ---------- streets and flags ---------- */
 function streetBar() {
   const b = $("#streetBar");
-  if (C.cur) b.innerHTML = `<div class="small">On since ${fmt(C.cur.start)}</div><b>${esc(C.cur.road)}</b>${C.cur.limits ? `<div class="lim">${esc(C.cur.limits)}</div>` : ""}`;
+  if (C.cur && C.cur.auto) b.innerHTML = `<div class="small"><span class="autotag">auto</span> Picked by GPS at ${fmt(C.cur.start)}</div><b>Now on: ${esc(C.cur.road)} (auto)</b>${C.cur.limits ? `<div class="lim">${esc(C.cur.limits)}</div>` : ""}<div class="small">Wrong street? Tap Next street to pick it.</div>`;
+  else if (C.cur) b.innerHTML = `<div class="small">On since ${fmt(C.cur.start)}</div><b>${esc(C.cur.road)}</b>${C.cur.limits ? `<div class="lim">${esc(C.cur.limits)}</div>` : ""}`;
   else if (!C.recording && C.pending) b.innerHTML = `<div class="small">Starting street</div><b>${esc(C.pending.road)}</b>${C.pending.limits ? `<div class="lim">${esc(C.pending.limits)}</div>` : ""}<div class="small">Tap Start recording when you're at the start.</div>`;
   else b.innerHTML = `<span class="muted-l">${C.recording ? "Between streets. Tap Start street at the next one." : "Tap Starting street to name the first street, then Start recording."}</span>`;
   $("#bStreet").textContent = C.recording ? (C.cur ? "Next street" : "Start street") : (C.pending ? "Change street" : "Starting street");
@@ -270,6 +284,7 @@ function startStreet(s) {
   C.cur = { id: s.id || "", code: s.code || "", road: s.road, limits: s.limits || "", start: t, end: null };
   C.segs.push(C.cur);
   const li = C.list.find(x => x.road === s.road && x.limits === (s.limits || "")); if (li) li.filmed = true;
+  planManual(s);
   closeSheet(); streetBar(); toast(`Started ${s.road}`);
 }
 $("#bStreet").onclick = openSheet;
@@ -410,3 +425,138 @@ loadPrefs(); support(); renderDrives();
   window.addEventListener("appinstalled", () => { card.hidden = true; });
 })();
 if (location.hash === "#walk") setTimeout(() => $("#bWalk").click(), 300);
+
+/* ---------- the drive plan: today's streets, automatic street names and live coverage ---------- */
+// The plan comes from the rating app on this device (same browser storage), or from a plan file sent to the phone.
+const PL = { plan: null, day: 0, auto: true, ix: null, mt: null, cov: null, prog: {}, map: null, layers: {}, dot: null, mapOn: true, lastDraw: 0 };
+const PL_KEY = "rrplan", PL_PROG = "rrplanprog", PL_PREF = "rrplanpref";
+const store = () => self["local" + "Storage"];
+function planValid(d) { return d && d.type === "road-rater-plan" && Array.isArray(d.segs) && d.segs.some(s => s.on && Array.isArray(s.geo) && s.geo.length > 1); }
+function planLoad() {
+  try { const d = JSON.parse(store().getItem(PL_KEY) || "null"); if (planValid(d)) PL.plan = d; } catch {}
+  try { const p = JSON.parse(store().getItem(PL_PREF) || "{}"); if (p.made === PL.plan?.made) PL.day = p.day || 0; if (p.auto === false) PL.auto = false; } catch {}
+  try { const g = JSON.parse(store().getItem(PL_PROG) || "{}"); PL.prog = g.made === PL.plan?.made ? g.done || {} : {}; } catch {}
+  if (PL.plan && !PL.plan.days.some(d => d.n === PL.day)) PL.day = PL.plan.days[0]?.n || 0;
+  planPrep(); planCard();
+}
+function planSavePref() { try { store().setItem(PL_PREF, JSON.stringify({ made: PL.plan?.made, day: PL.day, auto: PL.auto })); } catch {} }
+function planSaveProg() { try { store().setItem(PL_PROG, JSON.stringify({ made: PL.plan?.made, done: PL.prog })); } catch {} }
+// A project file that has a plan in it also works: its planned segments become one list.
+function planFromProject(d) {
+  const R = d.route; if (!R || !Array.isArray(R.segs)) return null;
+  const segs = R.segs.map(x => ({ id: x.id, code: x.id, road: x.road, limits: x.limits, ref: x.ref || "", miles: x.miles, on: !!x.on, day: x.on ? 1 : 0, geo: x.geo }));
+  const on = segs.filter(x => x.on);
+  return { type: "road-rater-plan", v: 1, municipality: d.project?.municipality || "", made: R.built || new Date().toISOString(), start: R.start || null,
+    days: on.length ? [{ n: 1, color: "#1f6feb", miles: Math.round(on.reduce((a, x) => a + x.miles, 0) * 100) / 100, hours: 0, ids: on.map(x => x.id) }] : [], segs };
+}
+function planSet(d) {
+  PL.plan = d; PL.day = d.days[0]?.n || 0; PL.prog = {};
+  try { store().setItem(PL_KEY, JSON.stringify(d)); } catch {}
+  if (d.municipality && !$("#cMun").value) $("#cMun").value = d.municipality;
+  planSavePref(); planSaveProg(); planPrep(); planCard(); savePrefs();
+}
+function planSegsOn() { return PL.plan ? PL.plan.segs.filter(s => s.on && s.geo?.length > 1) : []; }
+function planToday() { const d = PL.plan?.days.find(x => x.n === PL.day); return d ? d.ids : []; }
+// Planned streets go into the street picker, today's first and in driving order.
+function planPrep() {
+  const on = planSegsOn(); PL.ix = on.length && window.RRM ? RRM.prep(on.map(s => ({ id: s.id, geo: s.geo }))) : null;
+  PL.byId = Object.fromEntries(on.map((s, i) => [s.id, { s, i }]));
+  C.list = C.list.filter(x => !x.plan);
+  if (!on.length) return;
+  const today = planToday(), rank = new Map(today.map((id, i) => [id, i]));
+  const items = on.map(s => ({ id: "", code: s.id, road: s.road, limits: s.limits, plan: true, day: s.day, filmed: (PL.prog[s.id] || 0) >= 0.8 }));
+  items.sort((a, b) => (rank.has(a.code) ? rank.get(a.code) : 1e6) - (rank.has(b.code) ? rank.get(b.code) : 1e6));
+  C.list = items.concat(C.list); listInfo();
+}
+function planDone(id) { return (PL.prog[id] || 0) >= 0.8; }
+function planCard() {
+  const el = $("#planCard"); if (!el) return;
+  if (!PL.plan) { el.hidden = true; return; }
+  const P = PL.plan, d = P.days.find(x => x.n === PL.day), ids = d ? d.ids : [], done = ids.filter(planDone).length;
+  const st = P.start, g = st ? `https://www.google.com/maps/dir/?api=1&destination=${st.lat},${st.lon}` : "", a = st ? `https://maps.apple.com/?daddr=${st.lat},${st.lon}&dirflg=d` : "";
+  el.hidden = false;
+  if (P.municipality && $("#cMun") && !$("#cMun").value) $("#cMun").value = P.municipality;
+  el.innerHTML = `<h2>Today's drive</h2>
+    <p class="small muted" style="margin:0 0 10px">Drive plan for ${esc(P.municipality || "this municipality")}, ${P.days.length} ${P.days.length === 1 ? "day" : "days"}. Made ${esc(new Date(P.made).toLocaleDateString())}.</p>
+    ${P.days.length > 1 ? `<label class="f">Drive day<select id="pDay">${P.days.map(x => `<option value="${x.n}" ${x.n === PL.day ? "selected" : ""}>Day ${x.n}: ${x.miles.toFixed(1)} mi${x.hours ? `, about ${x.hours} h` : ""}, ${x.ids.length} streets</option>`).join("")}</select></label>` : ""}
+    <div class="pl-prog"><b>${done} of ${ids.length}</b> streets done today${d ? ` · ${d.miles.toFixed(1)} mi` : ""}</div>
+    <label class="check"><input type="checkbox" id="pAuto" ${PL.auto ? "checked" : ""}> Name streets automatically from the GPS</label>
+    <p class="small muted" style="margin:4px 0 10px">The street changes on its own as you drive the planned streets. You can still pick a street by hand at any time.</p>
+    ${st ? `<div class="row"><a class="btn sec sm" href="${g}" target="_blank" rel="noopener">Start point in Google Maps</a><a class="btn sec sm" href="${a}" target="_blank" rel="noopener">Start point in Apple Maps</a></div>` : ""}
+    <button class="linkbtn" id="pClear" style="margin-top:10px">Remove this plan from the phone</button>`;
+  const ds = $("#pDay"); if (ds) ds.onchange = () => { PL.day = +ds.value; planSavePref(); planPrep(); planCard(); };
+  $("#pAuto").onchange = e => { PL.auto = e.target.checked; planSavePref(); };
+  $("#pClear").onclick = () => { if (!confirm("Remove the drive plan from this phone? Saved drives are kept.")) return; try { store().removeItem(PL_KEY); store().removeItem(PL_PROG); } catch {} PL.plan = null; PL.ix = null; C.list = C.list.filter(x => !x.plan); listInfo(); savePrefs(); planCard(); };
+}
+// Called when the drive screen opens.
+function planDriveStart() {
+  PL.mt = PL.ix ? RRM.matcher(PL.ix) : null; PL.cov = PL.ix ? RRM.coverage(PL.ix) : null;
+  if (PL.cov) for (const [id, v] of Object.entries(PL.prog)) { const b = PL.byId[id]; if (b && v > 0) { const sg = PL.cov.segs[b.i]; const want = Math.round(sg.n * v); for (const p of sg.pts) { if (sg.hit >= want) break; if (!p[3]) { p[3] = true; sg.hit++; } } } }
+  const box = $("#pmapBox"); if (!box) return;
+  box.hidden = !PL.plan; if (!PL.plan) return; $("#bMapT").textContent = PL.mapOn ? "Hide map" : "Show map";
+  box.classList.toggle("min", !PL.mapOn);
+  setTimeout(planMapInit, 50);
+}
+function planMapInit() {
+  if (!window.L || !PL.plan) return;
+  if (PL.map) { PL.map.remove(); PL.map = null; }
+  const m = PL.map = L.map("pmap", { zoomControl: false, attributionControl: true });
+  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>' }).addTo(m);
+  PL.layers = {}; const today = new Set(planToday());
+  for (const s of planSegsOn()) PL.layers[s.id] = L.polyline(s.geo, planStyle(s.id, today.has(s.id))).addTo(m);
+  const pts = planSegsOn().filter(s => today.has(s.id)).flatMap(s => s.geo);
+  if (pts.length) m.fitBounds(L.latLngBounds(pts), { padding: [12, 12] });
+  if (PL.plan.start) L.circleMarker([PL.plan.start.lat, PL.plan.start.lon], { radius: 6, color: "#fff", weight: 2, fillColor: "#0A2B50", fillOpacity: 1 }).bindTooltip("Start").addTo(m);
+  PL.dot = null; planProgress();
+}
+function planStyle(id, today) {
+  const v = PL.prog[id] || 0;
+  if (v >= 0.8) return { color: "#2b8a3e", weight: today ? 5 : 3, opacity: .95 };
+  if (!today) return { color: "#7b8794", weight: 3, opacity: .55 };
+  if (v >= 0.2) return { color: "#f08c00", weight: 5, opacity: .95 };
+  return { color: "#e03131", weight: 4, opacity: .95 };
+}
+function planProgress() {
+  const ids = planToday(), done = ids.filter(planDone), part = ids.filter(id => !planDone(id) && (PL.prog[id] || 0) >= 0.2);
+  const miles = id => PL.byId[id]?.s.miles || 0, dm = done.reduce((a, id) => a + miles(id), 0), tm = ids.reduce((a, id) => a + miles(id), 0);
+  const bar = $("#pmBar"); if (!bar) return;
+  // Streets passed but only partly driven, or skipped while the streets after them are done, count as missed.
+  const lastDone = Math.max(-1, ...ids.map((id, i) => (PL.prog[id] || 0) >= 0.2 ? i : -1)), missed = ids.filter((id, i) => !planDone(id) && i < lastDone);
+  bar.innerHTML = `<b>Day ${PL.day}: ${done.length} of ${ids.length} done</b> · ${dm.toFixed(1)} of ${tm.toFixed(1)} mi${missed.length ? ` · <span class="pm-miss">${missed.length} missed</span>` : ""}
+    ${missed.length ? `<div class="pm-list">${missed.slice(0, 6).map(id => `<span>${esc(PL.byId[id].s.road)}</span>`).join("")}${missed.length > 6 ? `<span>and ${missed.length - 6} more</span>` : ""}</div>` : ""}`;
+  void part;
+}
+// Each GPS fix: live coverage, then the automatic street.
+function planOnPos(p) {
+  if (!PL.ix || !C.recording) return;
+  const [t, lat, lon, acc] = p;
+  if (acc != null && acc > 40) return;
+  const touched = PL.cov.add(lat, lon), today = new Set(planToday());
+  for (const si of touched) { const id = PL.cov.segs[si].id, v = Math.round(PL.cov.share(si) * 100) / 100, was = PL.prog[id] || 0; PL.prog[id] = v;
+    if ((was < 0.8) !== (v < 0.8) || (was < 0.2) !== (v < 0.2)) { PL.layers[id]?.setStyle(planStyle(id, today.has(id))); const li = C.list.find(x => x.plan && x.code === id); if (li && v >= 0.8) li.filmed = true; } }
+  if (touched.size) { planSaveProg(); planProgress(); }
+  if (PL.map) { if (!PL.dot) PL.dot = L.circleMarker([lat, lon], { radius: 8, color: "#fff", weight: 3, fillColor: "#1971c2", fillOpacity: 1 }).addTo(PL.map); else PL.dot.setLatLng([lat, lon]);
+    if (Date.now() - PL.lastDraw > 4000) { PL.lastDraw = Date.now(); if (!PL.map.getBounds().pad(-0.15).contains([lat, lon])) PL.map.panTo([lat, lon]); } }
+  if (!PL.auto || !PL.mt) return;
+  const r = PL.mt.push(t, lat, lon); if (!r.changed) return;
+  const at = r1(r.at);
+  if (r.cur == null) { if (C.cur && C.cur.auto) { C.cur.end = at; toast(`Left ${C.cur.road}`); C.cur = null; streetBar(); } return; }
+  const s = PL.cov.segs[r.cur] && PL.byId[PL.cov.segs[r.cur].id].s;
+  if (!s || (C.cur && C.cur.code === s.id)) return;
+  if (C.cur) C.cur.end = Math.max(C.cur.start, at);
+  C.cur = { id: "", code: s.id, road: s.road, limits: s.limits || "", start: at, end: null, auto: true };
+  C.segs.push(C.cur); const li = C.list.find(x => x.plan && x.code === s.id); if (li) li.filmed = true;
+  streetBar(); toast(`Now on ${s.road}`);
+}
+// The user picked a street by hand: tell the matcher so it doesn't switch straight back.
+function planManual(s) { if (!PL.mt || !s?.code) return; const b = PL.byId[s.code]; if (b) PL.mt.set(b.i); }
+// Practice mode with a plan: the simulated GPS drives today's streets in order.
+function planSimPath() {
+  const ids = planToday(); if (!ids.length) return null; const path = [];
+  let cur = PL.plan.start ? [PL.plan.start.lat, PL.plan.start.lon] : null;
+  for (const id of ids) { const g = PL.byId[id]?.s.geo; if (!g) continue; const d0 = cur ? Math.hypot(g[0][0] - cur[0], g[0][1] - cur[1]) : 0, d1 = cur ? Math.hypot(g[g.length - 1][0] - cur[0], g[g.length - 1][1] - cur[1]) : 1;
+    const geo = d1 < d0 ? g.slice().reverse() : g; path.push(...geo); cur = geo[geo.length - 1]; }
+  return path.length > 1 ? path : null;
+}
+$("#bMapT").onclick = () => { PL.mapOn = !PL.mapOn; $("#pmapBox").classList.toggle("min", !PL.mapOn); $("#bMapT").textContent = PL.mapOn ? "Hide map" : "Show map"; if (PL.mapOn && PL.map) setTimeout(() => PL.map.invalidateSize(), 60); };
+planLoad();

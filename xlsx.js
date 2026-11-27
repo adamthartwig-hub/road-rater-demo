@@ -249,20 +249,58 @@
       as.autoFilter = { from: { row: 8, column: 2 }, to: { row: 8 + sorted.length, column: 15 } };
       as.views = [{ state: "frozen", ySplit: 8, showGridLines: false }];
     }
-    /* Coverage: drive GPS compared with the public road network from OpenStreetMap */
+    /* Coverage: drive GPS compared with the public road list (PennDOT records in Pennsylvania, OpenStreetMap elsewhere) */
     if (opts.coverage) {
       const cv = opts.coverage, r1 = v => Math.round(v * 10) / 10, cs = wb.addWorksheet("Coverage"); setup(cs, false);
-      [34, 18, 26].forEach((w, i) => cs.getColumn(2 + i).width = w);
-      title(cs, "B2", `Survey Coverage - ${mun}`); sub(cs, "B3", "A road counts as driven where it lies within about 50 ft of a drive GPS point."); backLink(cs, "D3");
-      [["Public road miles", r1(cv.total)], ["Miles driven", r1(cv.driven)], ["Miles not driven", r1(cv.notDriven)], ["Share driven", cv.total ? cv.driven / cv.total : 0],
-       ["State routes", cv.hideState ? `Left out (${r1(cv.stateMiles)} mi). In PA these are usually PennDOT roads.` : "Included"], ["Boundary", cv.place], ["Road data", `${cv.attribution}. Fetched ${String(cv.fetched || "").slice(0, 10)}.`]].forEach(([k, v], i) => {
+      [34, 14, 10, 13, 16, 16, 16].forEach((w, i) => cs.getColumn(2 + i).width = w);
+      title(cs, "B2", `Survey Coverage - ${mun}`); sub(cs, "B3", "A road counts as driven where it lies within about 50 ft of a drive GPS point."); backLink(cs, "H3");
+      const srcTxt = cv.pd ? `PennDOT records${cv.osm ? ", checked against OpenStreetMap" : ""}` : `OpenStreetMap${cv.pdErr ? " (PennDOT records couldn't be reached)" : ""}`;
+      const miles = cv.pd ? `PennDOT local ${r1(cv.localMiles)} mi, PennDOT state ${r1(cv.stateMiles)} mi${cv.osm ? `, OpenStreetMap ${r1(cv.osmMiles)} mi` : ""}` : `Local ${r1(cv.localMiles)} mi, state ${r1(cv.stateMiles)} mi`;
+      [["Road miles counted", r1(cv.total)], ["Miles driven", r1(cv.driven)], ["Miles not driven", r1(cv.notDriven)], ["Share driven", cv.total ? cv.driven / cv.total : 0],
+       ["Roads counted", cv.filter === "all" ? "All roads, local and state" : cv.filter === "state" ? "State roads only" : "Local roads only"], ["Road list", srcTxt], ["Miles inside the boundary", miles], ["Boundary", cv.place], ["Data credit", `${cv.attribution}. Fetched ${String(cv.fetched || "").slice(0, 10)}.`]].forEach(([k, v], i) => {
         const a = cs.getCell(`B${5 + i}`), b = cs.getCell(`C${5 + i}`); a.value = k; b.value = v; body(a, "left", true, true); body(b, i < 4 ? "center" : "left");
-        a.font = { name: "Calibri", size: 10, bold: true, color: { argb: NAVY } }; if (i < 3) b.numFmt = "0.0"; if (i === 3) b.numFmt = "0%"; if (i > 3) cs.mergeCells(`C${5 + i}:D${5 + i}`);
+        a.font = { name: "Calibri", size: 10, bold: true, color: { argb: NAVY } }; if (i < 3) b.numFmt = "0.0"; if (i === 3) b.numFmt = "0%"; if (i > 3) cs.mergeCells(`C${5 + i}:H${5 + i}`);
       });
-      header(cs, 13, 2, ["Street not driven", "Miles not driven", "Street miles in the municipality"]);
-      cv.missed.forEach((x, k) => { const row = cs.getRow(14 + k); [x.name + (x.state ? " (state route)" : ""), Math.round(x.missed * 100) / 100, Math.round(x.total * 100) / 100].forEach((v, i) => { const c = row.getCell(2 + i); c.value = v; body(c, i ? "center" : "left", k % 2 === 1); if (i) c.numFmt = "0.00"; }); });
-      if (!cv.missed.length) { const c = cs.getCell("B14"); c.value = "Every public road has been driven."; body(c, "left"); }
-      cs.views = [{ state: "frozen", ySplit: 13, showGridLines: false }];
+      const h0 = 15;
+      header(cs, h0, 2, ["Street not driven", "Route", "Type", "Liquid Fuels", "Source", "Miles not driven", "Street miles"]);
+      const rows = covMissedRows(cv);
+      rows.forEach((r, k) => { const row = cs.getRow(h0 + 1 + k); r.forEach((v, i) => { const c = row.getCell(2 + i); c.value = i >= 5 ? Math.round(v * 100) / 100 : v; body(c, i ? "center" : "left", k % 2 === 1); if (i >= 5) c.numFmt = "0.00"; }); });
+      if (!rows.length) { const c = cs.getCell(`B${h0 + 1}`); c.value = "Every road counted has been driven."; body(c, "left"); }
+      if (cv.confirm) {
+        const c0 = h0 + 3 + Math.max(1, rows.length), t = cs.getCell(`B${c0}`); t.value = "Roads to confirm"; t.font = { name: "Calibri", size: 12, bold: true, color: { argb: NAVY } };
+        const n = cs.getCell(`B${c0 + 1}`); n.value = cv.confirm.length ? "In one source but not the other. Matched means about 70% or more of the road lies within about 22 m of the other source." : "PennDOT records and OpenStreetMap agree on every road.";
+        n.font = { name: "Calibri", size: 10, italic: false, color: { argb: "FF56636F" } };
+        if (cv.confirm.length) {
+          header(cs, c0 + 2, 2, ["Road", "Route", "Type", "Why it is listed", "", "", "Miles"]); cs.mergeCells(c0 + 2, 5, c0 + 2, 7);
+          covConfirmRows(cv).forEach((r, k) => { const row = cs.getRow(c0 + 3 + k), vals = [r[0], r[1], r[2], r[3], "", "", Math.round(r[4] * 100) / 100];
+            vals.forEach((v, i) => { const c = row.getCell(2 + i); c.value = v; body(c, i === 0 || i === 3 ? "left" : "center", k % 2 === 1); if (i === 6) c.numFmt = "0.00"; });
+            cs.mergeCells(c0 + 3 + k, 5, c0 + 3 + k, 7); row.getCell(5).alignment = { wrapText: true, vertical: "middle" }; row.height = 28; });
+        }
+      }
+      cs.views = [{ state: "frozen", ySplit: 15, showGridLines: false }];
+    }
+    /* Change: this survey compared with the previous one on the same segments */
+    if (opts.change && opts.change.rows.length) {
+      const c = opts.change, ch = wb.addWorksheet("Change"); setup(ch, false);
+      [12, 30, 34, 10, 10, 14].forEach((w, i) => ch.getColumn(2 + i).width = w);
+      title(ch, "B2", `Change Since ${c.season && /^\d{4}$/.test(c.season) ? c.season : "the Last Survey"} - ${mun}`); sub(ch, "B3", "Each segment's rating now compared with its rating in the previous survey."); backLink(ch, "G3");
+      [["Improved", c.Improved, c.miles.Improved], ["Declined", c.Declined, c.miles.Declined], ["Unchanged", c.Unchanged, c.miles.Unchanged], ["Not rated yet this time", c.pending, null]].forEach(([k, n, m], i) => {
+        const a = ch.getCell(`B${5 + i}`), b = ch.getCell(`C${5 + i}`), d = ch.getCell(`D${5 + i}`); a.value = k; b.value = n; d.value = m == null ? "" : Math.round(m * 100) / 100;
+        body(a, "left", true, true); body(b, "center"); body(d, "center"); if (m != null) d.numFmt = "0.00 \"mi\""; a.font = { name: "Calibri", size: 10, bold: true, color: { argb: NAVY } }; });
+      const h0 = 10; header(ch, h0, 2, ["ID", "Street", "Segment / Limits", "Before", "Now", "Change"]);
+      c.rows.forEach((r, k) => { const row = ch.getRow(h0 + 1 + k); [r.code, r.road, r.limits, r.from, r.to, r.k].forEach((v, i) => { const cell = row.getCell(2 + i); cell.value = v; body(cell, i === 1 || i === 2 ? "left" : "center", k % 2 === 1, i === 5);
+        if (i === 3 || i === 4) { cell.fill = solid(fillOf(v)); cell.font = { name: "Calibri", size: 10, bold: true, color: { argb: fontOf(v) } }; }
+        if (i === 5) cell.font = { name: "Calibri", size: 10, bold: true, color: { argb: v === "Improved" ? "FF2B8A3E" : v === "Declined" ? "FFC92A2A" : GREY } }; }); });
+      ch.views = [{ state: "frozen", ySplit: h0, showGridLines: false }];
+    }
+    /* Plan: proposal numbers and the drive days */
+    if (opts.plan) {
+      const P = opts.plan, pl = wb.addWorksheet("Drive Plan"); setup(pl, false);
+      [40, 14, 14, 14, 50].forEach((w, i) => pl.getColumn(2 + i).width = w);
+      title(pl, "B2", `Drive Plan - ${mun}`); sub(pl, "B3", P.note); backLink(pl, "F3");
+      P.numbers.forEach(([k, v, fmt], i) => { const a = pl.getCell(`B${5 + i}`), b = pl.getCell(`C${5 + i}`); a.value = k; b.value = v; body(a, "left", true, true); body(b, "center"); if (fmt) b.numFmt = fmt; a.font = { name: "Calibri", size: 10, bold: true, color: { argb: NAVY } }; });
+      const h0 = 6 + P.numbers.length; header(pl, h0, 2, ["Drive day", "Miles", "Est. hours", "Segments", "Streets"]);
+      P.days.forEach((d, k) => { const row = pl.getRow(h0 + 1 + k); [`Day ${d.n}`, Math.round(d.miles * 100) / 100, Math.round(d.hours * 10) / 10, d.count, d.streets].forEach((v, i) => { const c = row.getCell(2 + i); c.value = v; body(c, i === 4 || i === 0 ? "left" : "center", k % 2 === 1, i === 0); if (i === 1) c.numFmt = "0.00"; if (i === 2) c.numFmt = "0.0"; }); });
     }
     return wb;
   }
