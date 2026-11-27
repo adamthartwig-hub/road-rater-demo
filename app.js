@@ -57,6 +57,29 @@ let dirty = false;
 let ui = { tab: "setup", sel: null, filter: "", show: "all", videoURL: null, videoName: "", checkRun: null, sort: "rating" };
 
 function persist() { dirty = true; renderMeta(); }
+
+/* Autosave: keeps a working copy of the project in this browser so a closed tab, a refresh or a
+   dead battery doesn't lose work. The project file (Save button) is still the real backup. */
+const AUTO = { db: null, h: 0, at: 0 };
+function autoDB() {
+  if (AUTO.db) return AUTO.db;
+  const idb = self["indexed" + "DB"];
+  AUTO.db = new Promise((ok, no) => { if (!idb) return no(); const q = idb.open("road-rater-app", 1); q.onupgradeneeded = () => q.result.createObjectStore("draft"); q.onsuccess = () => ok(q.result); q.onerror = () => no(q.error); });
+  return AUTO.db;
+}
+function autoWrite() {
+  clearTimeout(AUTO.h); AUTO.h = 0;
+  const rec = { at: Date.now(), dirty, S: JSON.parse(JSON.stringify(S)) };
+  return autoDB().then(db => new Promise((ok, no) => { const t = db.transaction("draft", "readwrite"); t.objectStore("draft").put(rec, "current"); t.oncomplete = () => { AUTO.at = rec.at; renderMeta(); ok(); }; t.onerror = () => no(t.error); }))
+    .catch(() => {});
+}
+function autoRead() { return autoDB().then(db => new Promise(ok => { const q = db.transaction("draft").objectStore("draft").get("current"); q.onsuccess = () => ok(q.result || null); q.onerror = () => ok(null); })).catch(() => null); }
+function autosave() { clearTimeout(AUTO.h); AUTO.h = setTimeout(autoWrite, 700); }
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden" && AUTO.h) autoWrite(); });
+window.addEventListener("pagehide", () => { if (AUTO.h) autoWrite(); });
+const clock = t => new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+function saveFile() { download(`${fileSafe(S.project.municipality)}_road_ratings.json`, JSON.stringify(S, null, 1), "application/json"); dirty = false; autoWrite(); toast("Project file saved to your Downloads"); }
+document.addEventListener("keydown", e => { if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === "s") { e.preventDefault(); saveFile(); } });
 window.addEventListener("beforeunload", e => { if (dirty) { e.preventDefault(); e.returnValue = ""; } });
 function toast(m, ms) { const t = $("#toast"); t.textContent = m; t.classList.add("show"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), ms || 2600); }
 function download(name, data, type) {
@@ -117,9 +140,12 @@ function renderMeta() {
   $("#projectMeta").innerHTML = S.project.municipality
     ? `<b>${esc(S.project.municipality)}</b>${S.project.season ? " · " + esc(S.project.season) : ""} · ${r} of ${n} segments rated`
     : `No project set up yet`;
-  if (S.segments.length) $("#projectMeta").innerHTML += dirty ? ` · <span style="color:#f3c77a">Unsaved changes</span>` : ` · Saved`;
+  if (S.segments.length) $("#projectMeta").innerHTML += dirty
+    ? ` · <span style="color:#f3c77a">${AUTO.at ? "Autosaved " + clock(AUTO.at) + ", not yet saved to a file" : "Unsaved changes"}</span>`
+    : ` · Saved to file`;
+  autosave();
 }
-$("#btnSave").onclick = () => { download(`${fileSafe(S.project.municipality)}_road_ratings.json`, JSON.stringify(S, null, 1), "application/json"); dirty = false; renderMeta(); toast("Project file saved"); };
+$("#btnSave").onclick = saveFile;
 $("#btnOpen").onclick = () => $("#fileOpen").click();
 $("#fileOpen").onchange = e => {
   const f = e.target.files[0]; if (!f) return;
@@ -172,7 +198,7 @@ function rSetup() {
   el.innerHTML = `
   <h2>Project setup</h2>
   ${noticeHTML()}
-  <p class="lead">Each project follows the Hartwig road condition inventory format: one row per segment with the street, limits, source video, video time, condition rating, observed distress and notes. Start from the Excel template, import an inventory you already have, or open the ${esc(EX.name)} example to see a finished survey. Your work is saved to a project file on your computer, so use Save project file often.</p>
+  <p class="lead">Each project follows the Hartwig road condition inventory format: one row per segment with the street, limits, source video, video time, condition rating, observed distress and notes. Start from the Excel template, import an inventory you already have, or open the ${esc(EX.name)} example to see a finished survey. Your work is autosaved in this browser as you go. Tap Save to keep a project file on your computer as the backup.</p>
   <div class="grid2">
     <div class="card">
       <h3>Project</h3>
@@ -684,7 +710,14 @@ function reportHTML() {
   </body></html>`;
 }
 
-renderAll();
+// Pick up where you left off
+autoRead().then(d => {
+  if (d && d.S && (d.S.segments?.length || d.S.project?.municipality)) {
+    try { S = sanitize(Object.assign(blank(), d.S)); dirty = !!d.dirty; AUTO.at = d.at; ui.sel = null;
+      toast(`Picked up where you left off: ${S.project.municipality || "your project"}, autosaved ${new Date(d.at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`, 5000); } catch (e) { S = blank(); }
+  }
+  renderAll();
+});
 
 /* Home screen install and offline use */
 // Service worker and update check live in update.js
