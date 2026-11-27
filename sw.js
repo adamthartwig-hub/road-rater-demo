@@ -1,6 +1,6 @@
 /* Road Rater service worker: keeps the app working offline and lets it install to the home screen.
    Bump VERSION on every publish so phones pick up the new files. Regenerate with ./make-sw.sh */
-const VERSION = "rr-20261127153321";
+const VERSION = "rr-20261127154643";
 const SHELL = [
   "./",
   "app.js",

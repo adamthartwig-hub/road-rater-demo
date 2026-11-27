@@ -1,4 +1,5 @@
 {
+ "scale": 5,
  "project": {
   "municipality": "Sample Borough",
   "season": "Video windshield survey (demo data)",
@@ -21,7 +22,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 6,
+    "final": 3,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -45,7 +46,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 6,
+    "final": 3,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -69,7 +70,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 8,
+    "final": 4,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -93,7 +94,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 6,
+    "final": 3,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -117,7 +118,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 9,
+    "final": 5,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -141,7 +142,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 6,
+    "final": 3,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -165,7 +166,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 6,
+    "final": 3,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -180,7 +181,7 @@
    "limits": "Center St to Railroad Ave",
    "video": "Demo-Drive-02.mp4",
    "vtime": "Full",
-   "distress": "Cracking and patches; first few seconds rate 3",
+   "distress": "Cracking and patches; first few seconds rate 2",
    "notes": "Mill and overlay. Patch failed areas first.",
    "miles": 0.19,
    "surface": "asphalt",
@@ -189,7 +190,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 4,
+    "final": 2,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -213,7 +214,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 4,
+    "final": 2,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -237,7 +238,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 8,
+    "final": 4,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -261,7 +262,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 6,
+    "final": 3,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -285,7 +286,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 7,
+    "final": 4,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -309,7 +310,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 7,
+    "final": 4,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -333,7 +334,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 8,
+    "final": 4,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -357,7 +358,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 4,
+    "final": 2,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -381,7 +382,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 8,
+    "final": 4,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -405,7 +406,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 5,
+    "final": 3,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -429,7 +430,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 4,
+    "final": 2,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -453,7 +454,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 4,
+    "final": 2,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -477,7 +478,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 6,
+    "final": 3,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -501,7 +502,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 7,
+    "final": 4,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -525,7 +526,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 3,
+    "final": 2,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -549,7 +550,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 7,
+    "final": 4,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -573,7 +574,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 5,
+    "final": 3,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -597,7 +598,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 7,
+    "final": 4,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -621,7 +622,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 7,
+    "final": 4,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -645,7 +646,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 4,
+    "final": 2,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -669,7 +670,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 3,
+    "final": 2,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -693,7 +694,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 6,
+    "final": 3,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -717,7 +718,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 3,
+    "final": 2,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -741,7 +742,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 3,
+    "final": 2,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -765,7 +766,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 3,
+    "final": 2,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -789,7 +790,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 8,
+    "final": 4,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -813,7 +814,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 4,
+    "final": 2,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -837,7 +838,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 3,
+    "final": 2,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -861,7 +862,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 8,
+    "final": 4,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -885,7 +886,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 5,
+    "final": 3,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -909,7 +910,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 6,
+    "final": 3,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -933,7 +934,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 4,
+    "final": 2,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -957,7 +958,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 4,
+    "final": 2,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -981,7 +982,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 5,
+    "final": 3,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -1005,7 +1006,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 6,
+    "final": 3,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -1029,7 +1030,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 2,
+    "final": 1,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -1053,7 +1054,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 5,
+    "final": 3,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -1077,7 +1078,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 7,
+    "final": 4,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -1101,7 +1102,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 8,
+    "final": 4,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -1125,7 +1126,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 7,
+    "final": 4,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -1149,7 +1150,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 4,
+    "final": 2,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -1173,7 +1174,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 4,
+    "final": 2,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -1197,7 +1198,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 4,
+    "final": 2,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -1221,7 +1222,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 5,
+    "final": 3,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -1245,7 +1246,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 8,
+    "final": 4,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -1269,7 +1270,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 5,
+    "final": 3,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -1293,7 +1294,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 4,
+    "final": 2,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -1317,7 +1318,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 7,
+    "final": 4,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -1341,7 +1342,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 5,
+    "final": 3,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -1365,7 +1366,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 4,
+    "final": 2,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -1389,7 +1390,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 4,
+    "final": 2,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -1413,7 +1414,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 7,
+    "final": 4,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -1437,7 +1438,7 @@
    "nr": false,
    "r": {
     "checks": {},
-    "final": 7,
+    "final": 4,
     "suggested": null,
     "reason": "",
     "imported": true,
@@ -1525,61 +1526,31 @@
  "treatments": {
   "1": {
    "cond": "Failed",
-   "desc": "Total loss of pavement integrity",
+   "desc": "Severe deterioration with potholes and base failure, up to total loss of the pavement",
    "t": "Reconstruction",
    "window": "Immediate (2027)"
   },
   "2": {
-   "cond": "Failed",
-   "desc": "Severe deterioration, potholes, base failure",
-   "t": "Reconstruction",
-   "window": "Immediate (2027)"
+   "cond": "Poor",
+   "desc": "Heavy cracking, alligator areas and patching, with signs of structural distress",
+   "t": "Structural overlay with base repair",
+   "window": "Early (2028-2030)"
   },
   "3": {
-   "cond": "Poor",
-   "desc": "Severe cracking, alligator areas, patching",
-   "t": "Full base repair + mill & overlay",
-   "window": "Early (2027-2028)"
+   "cond": "Fair",
+   "desc": "Weathered surface with moderate cracking or raveling, still structurally sound",
+   "t": "Seal coat or thin overlay",
+   "window": "Later (2031-2033)"
   },
   "4": {
-   "cond": "Fair-Poor",
-   "desc": "Significant cracking, patching, first signs of structural distress",
-   "t": "Spot base repair + mill & overlay",
-   "window": "Middle (2029-2030)"
+   "cond": "Good",
+   "desc": "Recent seal or newer pavement showing first signs of aging, with few, minor cracks",
+   "t": "Crack seal and routine maintenance",
+   "window": "Routine (annual)"
   },
   "5": {
-   "cond": "Fair",
-   "desc": "Moderate cracking, raveling; structurally sound",
-   "t": "Crack seal + surface treatment or thin overlay",
-   "window": "Later (2031-2033)"
-  },
-  "6": {
-   "cond": "Fair",
-   "desc": "Sound surface with weathering, some cracking",
-   "t": "Crack seal + surface treatment or thin overlay",
-   "window": "Later (2031-2033)"
-  },
-  "7": {
-   "cond": "Good",
-   "desc": "First signs of aging; minor cracking",
-   "t": "Routine maintenance / crack seal",
-   "window": "Routine (annual)"
-  },
-  "8": {
-   "cond": "Good",
-   "desc": "Recent seal or new pavement; very few cracks",
-   "t": "Routine maintenance / crack seal",
-   "window": "Routine (annual)"
-  },
-  "9": {
    "cond": "Excellent",
-   "desc": "Recent overlay; like new",
-   "t": "None",
-   "window": "No action"
-  },
-  "10": {
-   "cond": "Excellent",
-   "desc": "New construction; no distress",
+   "desc": "New or like-new pavement with no visible distress",
    "t": "None",
    "window": "No action"
   }

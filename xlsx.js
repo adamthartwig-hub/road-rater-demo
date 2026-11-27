@@ -2,7 +2,8 @@
    build(S, ExcelJS) -> workbook. read(buffer, ExcelJS) -> partial project. Works in the browser and in Node. */
 (function (g) {
   const NAVY = "FF1F3864", GREY = "FF595959", LINE = "FFBFBFBF", BAND = "FFF2F2F2", GROUP = "FFD9E1F2";
-  const CF = [[9, 10, "FF00B050", "FF000000"], [7, 8, "FF92D050", "FF000000"], [5, 6, "FFFFE699", "FF000000"], [4, 4, "FFF4B183", "FF000000"], [3, 3, "FFFF7C80", "FF000000"], [1, 2, "FFC00000", "FFFFFFFF"]];
+  const CF = [[5, 5, "FF00B050", "FF000000"], [4, 4, "FF92D050", "FF000000"], [3, 3, "FFFFE699", "FF000000"], [2, 2, "FFF4B183", "FF000000"], [1, 1, "FFC00000", "FFFFFFFF"]];
+  const N = 5, S0 = 6, S1 = S0 + N - 1; // Rating Scale rows 6 to 10, one per rating
   const fillOf = r => { for (const [lo, hi, f] of CF) if (r >= lo && r <= hi) return f; return null; };
   const fontOf = r => { for (const [lo, hi, , c] of CF) if (r >= lo && r <= hi) return c; return "FF000000"; };
   const border = { top: { style: "thin", color: { argb: LINE } }, left: { style: "thin", color: { argb: LINE } }, bottom: { style: "thin", color: { argb: LINE } }, right: { style: "thin", color: { argb: LINE } } };
@@ -44,14 +45,14 @@
     const T = S.treatments;
     // build windows as contiguous rating ranges
     const wins = [];
-    for (let r = 1; r <= 10; r++) { const w = T[r].window; const cur = wins[wins.length - 1]; if (cur && cur.w === w) cur.hi = r; else wins.push({ w, lo: r, hi: r }); }
+    for (let r = 1; r <= N; r++) { const w = T[r].window; const cur = wins[wins.length - 1]; if (cur && cur.w === w) cur.hi = r; else wins.push({ w, lo: r, hi: r }); }
 
     /* Start Here */
     const st = wb.addWorksheet("Start Here", { properties: { tabColor: { argb: NAVY } } }); setup(st, false);
     st.getColumn(2).width = 28; st.getColumn(3).width = 70;
     sub(st, "B2", "HARTWIG MUNICIPAL CONSULTING"); st.getCell("B2").font = { name: "Calibri", size: 10, bold: true, color: { argb: "FF4F9091" } };
     title(st, "B3", `${mun} - Road Condition Inventory and Ratings`, 16); st.getCell("B3").value = { formula: `IF(C6="","Municipality",C6)&" - Road Condition Inventory and Ratings"`, result: `${mun} - Road Condition Inventory and Ratings` };
-    sub(st, "B4", "1 to 10 visual pavement condition scale. Built with the Road Rater tool.");
+    sub(st, "B4", "1 to 5 visual pavement condition scale. Built with the Road Rater tool.");
     [["Municipality", S.project.municipality], ["Survey", S.project.season], ["Rater", S.project.rater], ["Notes", S.project.notes]].forEach(([k, v], i) => {
       const a = st.getCell(`B${6 + i}`), b = st.getCell(`C${6 + i}`); a.value = k; b.value = v || ""; body(a, "left", true, true); body(b, "left"); a.font = { name: "Calibri", size: 10, bold: true, color: { argb: NAVY } };
     });
@@ -70,7 +71,7 @@
     const hw = 18 + extra.length;
     title(st, `B${hw}`, "How to fill it in", 12);
     ["Add one row per segment on Road Inventory. A segment is usually one street between two intersections, or a video time range where breaks are unknown.",
-     "Enter the Rating as a whole number from 1 to 10, or N/R if the footage can't be rated. Condition, treatment and CIP window fill in on their own.",
+     "Enter the Rating as a whole number from 1 to 5, or N/R if the footage can't be rated. Condition, treatment and CIP window fill in on their own.",
      "Describe what you saw in Observed Distress, and anything the municipality needs to confirm in Notes.",
      "Length (mi) and Surface are optional. Add lengths to get mileage totals and a budget-based paving plan in Road Rater.",
      "Log open items on Open Questions, and track remaining filming on Video Checklist.",
@@ -86,7 +87,7 @@
     sub(ws, "B3", [S.project.season, "Supports the capital improvement plan", "Sorted worst to best"].filter(Boolean).join(" | "));
     backLink(ws, "L3");
     header(ws, 5, 2, INV_COLS.map(c => c[0]));
-    const scaleRef = col => `'Rating Scale'!$${col}$6:$${col}$15`;
+    const scaleRef = col => `'Rating Scale'!$${col}$${S0}:$${col}$${S1}`;
     for (let r = first; r <= last; r++) {
       const s = segs[r - first], row = ws.getRow(r), band = (r - first) % 2 === 1;
       const v = s ? [s.code || `R-${String(r - first + 1).padStart(3, "0")}`, s.road, s.limits || [s.from, s.to].filter(Boolean).join(" to "), s.video, s.vtime || (s.r?.video != null ? `${Math.floor(s.r.video / 60)}:${String(s.r.video % 60).padStart(2, "0")}` : ""),
@@ -105,7 +106,7 @@
     ws.autoFilter = { from: "B5", to: `N${last}` };
     ws.addConditionalFormatting({ ref: `G${first}:G${last}`, rules: CF.map(([lo, hi, f, fc], i) => ({ type: "cellIs", operator: "between", formulae: [lo, hi], priority: i + 1, style: { fill: { type: "pattern", pattern: "solid", bgColor: { argb: f } }, font: { color: { argb: fc }, bold: true } } })) });
     for (let r = first; r <= last; r++) {
-      ws.getCell(`G${r}`).dataValidation = { type: "list", allowBlank: true, formulae: ['"1,2,3,4,5,6,7,8,9,10,N/R"'], showErrorMessage: true, errorTitle: "Condition rating", error: "Enter a whole number from 1 to 10, or N/R." };
+      ws.getCell(`G${r}`).dataValidation = { type: "list", allowBlank: true, formulae: ['"1,2,3,4,5,N/R"'], showErrorMessage: true, errorTitle: "Condition rating", error: "Enter a whole number from 1 to 5, or N/R." };
       ws.getCell(`N${r}`).dataValidation = { type: "list", allowBlank: true, formulae: ['"Asphalt,Concrete,Gravel"'] };
     }
     ws.pageSetup.printTitlesRow = "5:5";
@@ -116,7 +117,7 @@
     title(sm, "B2", "Inventory Summary"); sub(sm, "B3", "All counts are live formulas from the Road Inventory sheet."); backLink(sm, "F3");
     header(sm, 5, 2, ["CIP Priority Window", "Rating Range", "Segments", "% of Rated", "Miles"]); sm.getRow(5).height = 18;
     const G = `'Road Inventory'!$G$${first}:$G$${last}`, M = `'Road Inventory'!$M$${first}:$M$${last}`;
-    const winsDesc = [...wins].sort((a, b) => a.lo - b.lo).filter(w => w.lo <= 10);
+    const winsDesc = [...wins].sort((a, b) => a.lo - b.lo).filter(w => w.lo <= N);
     const totRow = 6 + winsDesc.length + 1;
     winsDesc.forEach((w, i) => {
       const r = 6 + i, row = sm.getRow(r);
@@ -137,14 +138,14 @@
     [totRow, totRow + 1].forEach(r => [2, 3, 4, 5, 6].forEach(c => body(sm.getRow(r).getCell(c), c === 2 ? "left" : "center", true, true)));
     const hr = totRow + 3;
     header(sm, hr, 2, ["Rating", "Condition", "Segments", "", "Miles"]); sm.getRow(hr).height = 18;
-    for (let k = 1; k <= 10; k++) {
+    for (let k = 1; k <= N; k++) {
       const r = hr + k, row = sm.getRow(r);
-      row.getCell(2).value = k; row.getCell(3).value = { formula: `INDEX('Rating Scale'!$C$6:$C$15,MATCH(B${r},'Rating Scale'!$B$6:$B$15,0))` };
+      row.getCell(2).value = k; row.getCell(3).value = { formula: `INDEX(${scaleRef("C")},MATCH(B${r},${scaleRef("B")},0))` };
       row.getCell(4).value = { formula: `COUNTIF(${G},B${r})` }; row.getCell(6).value = { formula: `SUMIFS(${M},${G},B${r})` }; row.getCell(6).numFmt = "0.00";
       [2, 3, 4, 5, 6].forEach(c => body(row.getCell(c), "center"));
       row.getCell(2).fill = solid(fillOf(k)); row.getCell(2).font = { name: "Calibri", size: 10, bold: true, color: { argb: fontOf(k) } };
     }
-    const oq = hr + 12;
+    const oq = hr + N + 2;
     sm.getCell(`B${oq}`).value = "Segments with notes"; sm.getCell(`D${oq}`).value = { formula: `COUNTIFS('Road Inventory'!$L$${first}:$L$${last},"<>",'Road Inventory'!$L$${first}:$L$${last},"<>None")` };
     [2, 3, 4, 5, 6].forEach(c => body(sm.getRow(oq).getCell(c), c === 2 ? "left" : "center", true, true));
 
@@ -189,18 +190,19 @@
     const ps = wb.addWorksheet("Rating Scale"); setup(ps, true);
     [10, 14, 52, 44, 22].forEach((w, i) => ps.getColumn(2 + i).width = w);
     title(ps, "B2", ""); ps.getCell("B2").value = { formula: `"Condition Rating Scale - "&IF('Start Here'!C6="","Municipality",'Start Here'!C6)&" Road Inventory"`, result: `Condition Rating Scale - ${mun} Road Inventory` };
-    sub(ps, "B3", "1 to 10 visual pavement condition scale; treatment and timing tied to the CIP."); backLink(ps, "F3");
+    sub(ps, "B3", "1 to 5 visual pavement condition scale; treatment and timing tied to the CIP."); backLink(ps, "F3");
     header(ps, 5, 2, ["Rating", "Condition", "Visible Distress", "Recommended Treatment", "CIP Priority Window"]); ps.getRow(5).height = 18;
-    for (let k = 10; k >= 1; k--) {
-      const rr = 6 + (10 - k), row = ps.getRow(rr), t = T[k];
+    for (let k = N; k >= 1; k--) {
+      const rr = S0 + (N - k), row = ps.getRow(rr), t = T[k];
       [k, t.cond, t.desc, t.t, t.window].forEach((v, i) => { const c = row.getCell(2 + i); c.value = v; body(c, i >= 2 && i <= 3 ? "left" : "center"); });
       row.getCell(2).fill = solid(fillOf(k)); row.getCell(2).font = { name: "Calibri", size: 10, bold: true, color: { argb: fontOf(k) } };
       row.height = 30;
     }
-    ps.getCell("B17").value = "Method notes"; ps.getCell("B17").font = { name: "Calibri", size: 11, bold: true, color: { argb: NAVY } };
-    METHOD.forEach((t, i) => { const c = ps.getCell(`B${18 + i}`); c.value = t; c.font = { name: "Calibri", size: 10 }; });
-    ps.getCell("B22").value = "Sources"; ps.getCell("B22").font = { name: "Calibri", size: 11, bold: true, color: { argb: NAVY } };
-    SCALE_SRC.forEach((t, i) => { const c = ps.getCell(`B${23 + i}`); c.value = t; c.font = { name: "Calibri", size: 10 }; });
+    const mn = S1 + 2, so = mn + METHOD.length + 2;
+    ps.getCell(`B${mn}`).value = "Method notes"; ps.getCell(`B${mn}`).font = { name: "Calibri", size: 11, bold: true, color: { argb: NAVY } };
+    METHOD.forEach((t, i) => { const c = ps.getCell(`B${mn + 1 + i}`); c.value = t; c.font = { name: "Calibri", size: 10 }; });
+    ps.getCell(`B${so}`).value = "Sources"; ps.getCell(`B${so}`).font = { name: "Calibri", size: 11, bold: true, color: { argb: NAVY } };
+    SCALE_SRC.forEach((t, i) => { const c = ps.getCell(`B${so + 1 + i}`); c.value = t; c.font = { name: "Calibri", size: 10 }; });
 
     /* Photos: still frames saved from the drive video */
     if (photoSegs.length) {
@@ -269,6 +271,8 @@
     const inv = wb.worksheets.map(ws => ({ ws, h: (findHeader(ws, ["street", "pas" + "er"]) || findHeader(ws, ["street", "rating"])) })).find(x => x.h);
     if (!inv) throw new Error("No sheet with Street and Rating columns was found.");
     const { ws, h } = inv;
+    // Old 10-point workbooks: a rating header with the old scale name, a scale sheet with more than 5 rows, or any rating above 5.
+    let old = false;
     const startWs = wb.getWorksheet("Start Here");
     if (startWs) { const info = {}; for (let r = 5; r <= 10; r++) info[txt(startWs.getCell(`B${r}`).value).toLowerCase()] = txt(startWs.getCell(`C${r}`).value);
       if (info.municipality) out.project.municipality = info.municipality; if (info.survey) out.project.season = info.survey; if (info.rater) out.project.rater = info.rater; if (info.notes) out.project.notes = info.notes; }
@@ -276,12 +280,14 @@
     const m = t2.match(/^(.*?)\s+-\s+Road Condition/i); if (m && !out.project.municipality && m[1].trim() !== "Municipality") out.project.municipality = m[1].trim();
     const t3 = txt(ws.getCell("B3").value); if (t3 && !out.project.season && !/^supports the/i.test(t3)) out.project.season = t3.split("|")[0].trim();
     const C = { id: h.col("id"), street: h.col("street"), lim: h.col("segment"), vid: h.col("source video"), vt: h.col("video time"), rating: h.col("rating") || h.col("pas" + "er"), dist: h.col("observed"), notes: h.col("notes"), len: h.col("length") || h.col("miles"), surf: h.col("surface") };
+    if (C.rating && txt(ws.getRow(h.r).getCell(C.rating).value).toLowerCase().includes("pas" + "er")) old = true;
     for (let r = h.r + 1; r <= ws.rowCount; r++) {
       const row = ws.getRow(r), g = k => C[k] ? txt(row.getCell(C[k]).value) : "";
       const road = g("street"); if (!road && !g("lim")) continue;
       const pr = g("rating"), num = parseInt(pr, 10), surfRaw = g("surf").toLowerCase();
       const seg = { code: g("id"), road: road.replace(/\s+$/, ""), limits: g("lim"), video: g("vid"), vtime: g("vt"), distress: g("dist"), notes: g("notes") === "None" ? "" : g("notes"),
         miles: parseFloat(g("len")) || 0, surface: ["asphalt", "concrete", "gravel"].includes(surfRaw) ? surfRaw : "asphalt", cls: "Local", importance: 1, nr: /^n\/?r$/i.test(pr), r: null };
+      if (num > 5 && num <= 10) old = true;
       if (num >= 1 && num <= 10) seg.r = { checks: {}, final: num, suggested: null, reason: "", imported: true, rater: "", date: "", video: rangeStart(seg.vtime) };
       out.segments.push(seg);
     }
@@ -303,10 +309,19 @@
       }
     }
     const sws = wb.worksheets.map(w => ({ w, h: (findHeader(w, ["pas" + "er", "condition", "visible", "recommended"]) || findHeader(w, ["rating", "condition", "visible", "recommended"])) })).find(x => x.h);
+    let scaleRows = 0;
+    if (sws) { const rc = sws.h.col("rating") || sws.h.col("pas" + "er"); if (rc && txt(sws.w.getRow(sws.h.r).getCell(rc).value).toLowerCase().includes("pas" + "er")) old = true; }
     if (sws) for (let r = sws.h.r + 1; r <= sws.h.r + 12; r++) {
       const row = sws.w.getRow(r), k = parseInt(txt(row.getCell(sws.h.col("rating") || sws.h.col("pas" + "er")).value), 10);
+      if (k >= 1 && k <= 10) scaleRows++;
       if (k >= 1 && k <= 10) out.scale[k] = { cond: txt(row.getCell(sws.h.col("condition")).value), desc: txt(row.getCell(sws.h.col("visible")).value), t: txt(row.getCell(sws.h.col("recommended")).value), window: txt(row.getCell(sws.h.col("cip")).value) };
     }
+    if (scaleRows > 5) old = true;
+    if (old) {
+      // Convert with ceil(old / 2). The old scale sheet text is replaced by the new defaults.
+      out.segments.forEach(s => { if (s.r) s.r.final = Math.ceil(s.r.final / 2); });
+      out.scale = {}; out.converted = true;
+    } else for (const k of Object.keys(out.scale)) if (+k > 5) delete out.scale[k];
     const aws = wb.worksheets.map(w => ({ w, h: findHeader(w, ["category", "latitude"]) })).find(x => x.h);
     if (aws) for (let r = aws.h.r + 1; r <= aws.w.rowCount; r++) {
       const row = aws.w.getRow(r), g2 = n => { const c = aws.h.col(n); return c ? txt(row.getCell(c).value) : ""; };

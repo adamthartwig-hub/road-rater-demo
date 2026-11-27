@@ -163,7 +163,7 @@ function bindLibrary(root, rerender) {
 }
 
 // Keyboard shortcuts on the Rate and Consistency check tabs.
-const KEYS_HELP = [["1 to 9, 0", "Set the rating (0 is 10)"], ["T", "Tag a sign or stormwater inlet"], ["Enter", "Save and go to the next segment"], ["Up / Down", "Previous or next segment"], ["Space", "Play or pause"], ["Left / Right", "Back or forward 5 seconds"], [", and .", "Step one frame"], ["Home", "Back to the clip start"], ["[ and ]", "Segment starts or ends here"], ["P", "Save a photo"], ["L", "Loop on or off"], ["N", "Mark or clear N/R"]];
+const KEYS_HELP = [["1 to 5", "Set the rating"], ["T", "Tag a sign or stormwater inlet"], ["Enter", "Save and go to the next segment"], ["Up / Down", "Previous or next segment"], ["Space", "Play or pause"], ["Left / Right", "Back or forward 5 seconds"], [", and .", "Step one frame"], ["Home", "Back to the clip start"], ["[ and ]", "Segment starts or ends here"], ["P", "Save a photo"], ["L", "Loop on or off"], ["N", "Mark or clear N/R"]];
 document.addEventListener("keydown", e => {
   if (!["rate", "check"].includes(ui.tab) || e.ctrlKey || e.metaKey || e.altKey) return;
   const tg = e.target, tag = tg.tagName;
@@ -177,7 +177,7 @@ document.addEventListener("keydown", e => {
   if (k === ".") return act(() => click('[data-vc="+f"]'));
   if (k === "Home") return act(() => click('[data-vc="start"]'));
   if (k === "l" || k === "L") return act(() => { const c = $("#vLoop"); if (c) { c.checked = !c.checked; c.dispatchEvent(new Event("change")); toast(c.checked ? "Loop on" : "Loop off"); } });
-  if (/^[0-9]$/.test(k)) return act(() => { const sel = $(rate ? "#finalSel" : "#chkSel"); if (sel) { sel.value = k === "0" ? "10" : k; sel.dispatchEvent(new Event("change")); } });
+  if (/^[1-5]$/.test(k)) return act(() => { const sel = $(rate ? "#finalSel" : "#chkSel"); if (sel) { sel.value = k; sel.dispatchEvent(new Event("change")); } });
   if (k === "Enter") return act(() => click(rate ? "#bSaveNext" : "#bNextChk"));
   if (!rate) return;
   if (k === "[") return act(() => click('[data-vc="mstart"]'));
