@@ -1,6 +1,6 @@
 /* Road Rater: PDF report built in the browser (jsPDF and jspdf-autotable in vendor/, Lato embedded),
    and the client package zip (JSZip). Works offline once the app is cached. */
-const HMC = { name: "Hartwig Municipal Consulting", addr: "115 South Main St., Butler, PA 16001" };
+const HMC = { name: "Hartwig Municipal Consulting" };
 const LIBS = {};
 function loadScriptOnce(src) {
   return LIBS[src] ||= new Promise((ok, no) => { const sc = document.createElement("script"); sc.src = src; sc.onload = ok; sc.onerror = () => { delete LIBS[src]; no(new Error(src + " failed to load")); }; document.head.appendChild(sc); });
@@ -73,8 +73,7 @@ async function reportPDFBlob() {
   const by = ch - 170; doc.setFillColor(...NAVY); doc.rect(0, by, cw, 118, "F");
   font("normal", 10, [185, 205, 222]); doc.text("Prepared by", MX, by + 34);
   font("black", 16, [255, 255, 255]); doc.text(HMC.name, MX, by + 56);
-  font("normal", 11, [225, 233, 241]); doc.text(HMC.addr, MX, by + 76);
-  if (P.rater && P.rater !== HMC.name) { font("normal", 10, [185, 205, 222]); doc.text(pt(`Rated by ${P.rater}`), MX, by + 96); }
+  if (P.rater && P.rater !== HMC.name) { font("normal", 10, [185, 205, 222]); doc.text(pt(`Rated by ${P.rater}`), MX, by + 78); }
 
   /* summary */
   h2("Summary", true);
@@ -182,7 +181,7 @@ async function reportPDFBlob() {
     doc.setPage(i); const pw = W(), phh = H();
     doc.setDrawColor(...LINE); doc.setLineWidth(.6); doc.line(MX, phh - 44, pw - MX, phh - 44);
     font("bold", 7.8, INK); doc.text(doc.splitTextToSize(pt(`Road Condition Assessment \u00b7 ${muni}`), pw - MX * 2 - 80)[0], MX, phh - 31);
-    font("normal", 7.5, MUTED); doc.text(`Prepared by ${HMC.name} \u00b7 ${HMC.addr}`, MX, phh - 20);
+    font("normal", 7.5, MUTED); doc.text(`Prepared by ${HMC.name}`, MX, phh - 20);
     font("bold", 7.8, NAVY); doc.text(`Page ${i} of ${n}`, pw - MX, phh - 31, { align: "right" });
     if (P.notice && i > 1) { font("bold", 7.2, TEAL); doc.text(pt(P.notice), pw - MX, 34, { align: "right", maxWidth: pw - MX * 2 }); }
   }
@@ -204,7 +203,7 @@ async function clientPackageBlob() {
   if (m && rated().length) add(`${base}_paving_plan.csv`, planCSV(), "The draft paving plan, one row per treatment by year, with escalated cost estimates.");
   add(`${base}_road_ratings.json`, JSON.stringify(S, null, 1), "The Road Rater project file. Open it in Road Rater to review or update the ratings.");
   const P = S.project, nl = "\r\n";
-  const readme = [`Road Rating Package: ${P.municipality || "Municipality"}`, `Prepared by ${HMC.name}, ${HMC.addr}`, `Created ${new Date().toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })}`, "",
+  const readme = [`Road Rating Package: ${P.municipality || "Municipality"}`, `Prepared by ${HMC.name}`, `Created ${new Date().toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })}`, "",
     ...(P.notice ? [P.notice, ""] : []),
     "What is in this package", "", ...files.flatMap(([f, d]) => [f, "  " + d, ""]),
     "Videos", "  The drive videos are not in this package because of their size. They are kept separately. Ask Hartwig Municipal Consulting if you need a copy.", "",
