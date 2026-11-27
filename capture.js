@@ -10,7 +10,7 @@ const r6 = n => Math.round(n * 1e6) / 1e6, r1 = n => Math.round(n * 10) / 10;
 const FLAGS = ["Pothole", "Base failure", "Drainage problem", "Utility cut", "Bad patch", "Edge failure", "Limits unclear"];
 const CHUNK_MS = 4000;
 
-const C = { list: [], stream: null, rec: null, mime: "", ext: "webm", id: null, t0: 0, gps: [], segs: [], flags: [], assets: [], cur: null, watch: null, sim: null, wake: null, chunk: 0, timer: 0, last: null, practice: false, recording: false, flagPick: "" };
+const C = { list: [], hand: null, extra: [], proj: null, planItems: [], done: new Set(), wantStart: false, skipped: false, stream: null, rec: null, mime: "", ext: "webm", id: null, t0: 0, gps: [], segs: [], flags: [], assets: [], cur: null, watch: null, sim: null, wake: null, chunk: 0, timer: 0, last: null, practice: false, recording: false, flagPick: "" };
 
 /* ---------- IndexedDB ---------- */
 let dbp;
@@ -47,16 +47,60 @@ function pickMime() {
 function download(name, blob) { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000); }
 function names(m) { const d = new Date(m.started), p = n => String(n).padStart(2, "0"); const base = `${fileSafe(m.muni)}-${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}`; return { video: m.walk ? "" : `${base}.${m.ext}`, drive: `${base}.${m.walk ? "walk" : "drive"}.json` }; }
 function driveFile(m) {
-  if (m.walk) return { type: "road-rater-drive", v: 1, walk: true, video: "", municipality: m.muni, driver: m.driver, started: m.started, duration: r1(m.duration || 0), practice: !!m.practice, gps: m.gps, segments: [], flags: m.flags, assets: m.assets || [] };
-  return { type: "road-rater-drive", v: 1, video: names(m).video, municipality: m.muni, driver: m.driver, started: m.started, duration: r1(m.duration || 0), practice: !!m.practice,
+  if (m.walk) return { type: "road-rater-drive", v: 1, walk: true, video: "", municipality: m.muni, driver: m.driver, quality: m.qual ? m.qual + "p" : "", started: m.started, duration: r1(m.duration || 0), practice: !!m.practice, gps: m.gps, segments: [], flags: m.flags, assets: m.assets || [] };
+  return { type: "road-rater-drive", v: 1, video: names(m).video, municipality: m.muni, driver: m.driver, quality: m.qual ? m.qual + "p" : "", started: m.started, duration: r1(m.duration || 0), practice: !!m.practice,
     gps: m.gps, segments: m.segs.map(s => ({ id: s.id || "", code: s.code || "", road: s.road, limits: s.limits || "", start: r1(s.start), end: s.end == null ? r1(m.duration || s.start) : r1(s.end), ...(s.auto ? { auto: true } : {}) })), flags: m.flags, assets: m.assets || [] };
 }
 
 function tagCount(m) { const a = m.assets || [], sg = a.filter(x => x.type === "sign").length, il = a.length - sg, p = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`; return [p(sg, "sign"), p(il, "inlet"), p(m.flags.length, "road issue")].join(" · "); }
 /* ---------- start screen ---------- */
-function loadPrefs() { try { const p = JSON.parse(self["local"+"Storage"].getItem("rrcap") || "{}"); $("#cMun").value = p.muni || ""; $("#cDriver").value = p.driver || ""; if (p.qual) $("#cQual").value = p.qual; if (Array.isArray(p.list)) C.list = p.list; } catch {} listInfo(); }
-function savePrefs() { self["local"+"Storage"].setItem("rrcap", JSON.stringify({ muni: $("#cMun").value.trim(), driver: $("#cDriver").value.trim(), qual: $("#cQual").value, list: C.list.filter(x => !x.plan) })); }
-function listInfo() { $("#listInfo").textContent = C.list.length ? `${C.list.length} streets loaded. Pick them from the list as you drive.` : "No list loaded. You can still name each street as you drive."; }
+// The street list comes from three places: a list loaded or pasted by hand (wins), the project open in the rating app
+// on this device (shared through browser storage), and streets typed in while driving. A drive plan goes on top.
+const lkey = x => (x.road + "|" + (x.limits || "")).toLowerCase();
+function loadPrefs() {
+  try {
+    const p = JSON.parse(self["local"+"Storage"].getItem("rrcap") || "{}"); $("#cMun").value = p.muni || ""; $("#cDriver").value = p.driver || ""; if (p.qual) $("#cQual").value = p.qual;
+    C.projPid = p.projPid || "";
+    if (Array.isArray(p.hand)) C.hand = p.hand.length ? p.hand : null;
+    if (Array.isArray(p.extra)) C.extra = p.extra;
+    // older versions kept one list: a loaded list had codes, typed streets did not
+    if (!("hand" in p) && Array.isArray(p.list)) { const l = p.list.filter(x => x && x.road && !x.plan); if (l.some(x => x.code || x.id)) C.hand = l; else C.extra = l; }
+  } catch {}
+  projLoad(true); rebuildList();
+}
+function savePrefs() { self["local"+"Storage"].setItem("rrcap", JSON.stringify({ muni: $("#cMun").value.trim(), driver: $("#cDriver").value.trim(), qual: $("#cQual").value, projPid: C.projPid || "", hand: C.hand || [], extra: C.extra })); }
+const normMuni = x => String(x || "").toLowerCase().replace(/\b(township|twp|borough|boro|city|town|village|of)\b/g, "").replace(/[^a-z0-9]/g, "");
+function projLoad(boot) {
+  let d = null; try { d = JSON.parse(self["local"+"Storage"].getItem("rrproj") || "null"); } catch {}
+  if (!(d && d.type === "road-rater-project" && Array.isArray(d.segs))) d = null;
+  const was = C.proj ? C.proj.pid + C.proj.made : "";
+  C.proj = d ? { pid: String(d.pid || ""), made: String(d.made || ""), municipality: String(d.municipality || ""), segs: d.segs.filter(x => x && x.road).map(x => ({ id: String(x.id || ""), code: String(x.code || ""), pid: String(x.pid || ""), road: String(x.road), limits: String(x.limits || ""), filmed: !!x.filmed, rated: !!x.rated, proj: true })) } : null;
+  if (C.proj && (!$("#cMun").value.trim() || C.proj.pid !== C.projPid)) { $("#cMun").value = C.proj.municipality; C.projPid = C.proj.pid; savePrefs(); }
+  if (!boot && was !== (C.proj ? C.proj.pid + C.proj.made : "")) rebuildList();
+}
+function rebuildList() {
+  const base = (C.hand || C.proj?.segs || []).map(x => ({ ...x })), used = new Set();
+  const plan = C.planItems.map(p => {
+    const j = base.findIndex((b, k) => !used.has(k) && ((b.pid && b.pid === p.code) || (b.code && b.code === p.code)));
+    if (j < 0) return { ...p }; used.add(j); const b = base[j];
+    return { ...p, id: b.id, filmed: p.filmed || b.filmed, rated: b.rated };
+  });
+  const rest = base.filter((b, k) => !used.has(k)), have = new Set(plan.concat(rest).map(lkey));
+  C.list = plan.concat(rest, C.extra.filter(x => !have.has(lkey(x))).map(x => ({ id: "", code: "", ...x })));
+  for (const x of C.list) if (C.done.has(lkey(x))) x.filmed = true;
+  listInfo();
+}
+const usingProj = () => !!(C.proj && !C.hand);
+function listInfo() {
+  const el = $("#listInfo"), n = C.list.length, pl = C.planItems.length ? " Your drive plan streets are listed first." : "";
+  if (usingProj()) {
+    const nf = C.list.filter(x => !x.filmed).length;
+    el.innerHTML = `<b>Street list from your project: ${esc(C.proj.municipality || "your project")}, ${C.proj.segs.length} streets</b><br>${nf} not filmed yet. They're at the top of the list.${pl}`;
+  } else if (n) {
+    el.innerHTML = `${esc(n)} streets loaded. Pick them from the list as you drive.${pl}` + (C.proj && C.hand ? `<br><button type="button" class="linkbtn" id="bUseProj">Use the street list from your project instead (${esc(C.proj.municipality)}, ${C.proj.segs.length} streets)</button>` : "");
+    const b = $("#bUseProj"); if (b) b.onclick = () => { C.hand = null; $("#cMun").value = C.proj.municipality; savePrefs(); rebuildList(); };
+  } else el.textContent = "No list loaded. You can still name each street as you drive.";
+}
 $("#bList").onclick = () => $("#listIn").click();
 $("#listIn").onchange = async e => {
   const f = e.target.files[0]; e.target.value = ""; if (!f) return;
@@ -66,13 +110,14 @@ $("#listIn").onchange = async e => {
     const pf = planValid(d) ? d : planFromProject(d);
     if (pf && planValid(pf)) { planSet(pf); toast(`Drive plan loaded: ${pf.days.length} ${pf.days.length === 1 ? "day" : "days"}`); return; }
     const segs = Array.isArray(d.segments) ? d.segments : [];
-    C.list = segs.filter(s => s && s.road).map(s => ({ id: String(s.id || ""), code: String(s.code || ""), road: String(s.road), limits: String(s.limits || [s.from, s.to].filter(Boolean).join(" to ")), filmed: !!s.video }));
+    C.hand = segs.filter(s => s && s.road).map(s => ({ id: String(s.id || ""), code: String(s.code || ""), road: String(s.road), limits: String(s.limits || [s.from, s.to].filter(Boolean).join(" to ")), filmed: !!s.video }));
+    if (!C.hand.length) C.hand = null;
     if (d.project?.municipality && !$("#cMun").value) $("#cMun").value = d.project.municipality;
-    listInfo(); savePrefs();
+    rebuildList(); savePrefs();
   } catch { $("#listInfo").textContent = "That file isn't a Road Rater project file."; }
 };
 $("#bPaste").onclick = () => { const b = $("#pasteBox"); b.hidden = !b.hidden; if (!b.hidden) { b.value = C.list.map(s => s.road + (s.limits ? ", " + s.limits : "")).join("\n"); b.focus(); } };
-$("#pasteBox").onchange = e => { C.list = e.target.value.split(/\n/).map(l => l.trim()).filter(Boolean).map(l => { const i = l.indexOf(","); return { id: "", code: "", road: (i < 0 ? l : l.slice(0, i)).trim(), limits: i < 0 ? "" : l.slice(i + 1).trim() }; }); listInfo(); savePrefs(); };
+$("#pasteBox").onchange = e => { C.hand = e.target.value.split(/\n/).map(l => l.trim()).filter(Boolean).map(l => { const i = l.indexOf(","); return { id: "", code: "", road: (i < 0 ? l : l.slice(0, i)).trim(), limits: i < 0 ? "" : l.slice(i + 1).trim() }; }); if (!C.hand.length) C.hand = null; rebuildList(); savePrefs(); };
 
 function support() {
   const miss = [];
@@ -137,7 +182,7 @@ async function viewDrive(id) {
   const at = t => { let best = null; for (const g of gps) { if (g[0] <= t) best = g; else break; } return best || gps[0]; };
   const coll = (a, b) => gps.filter(g => g[0] >= a && g[0] <= b).map(g => [g[1], g[2]]);
   $("#vList").innerHTML = m.walk ? "" : (segs.length ? `<h3>Streets on this drive</h3>${segs.map((x, i) => `<div class="vrow"><span class="vsw" style="background:${VCOL[i % VCOL.length]}"></span><div><b>${esc(x.road)}</b>${x.limits ? ` <span class="muted">${esc(x.limits)}</span>` : ""}<div class="small muted">Video ${fmt(x.start)} to ${fmt(x.end == null ? m.duration : x.end)} · ${trackMiles(gps, x.start, x.end == null ? Infinity : x.end).toFixed(2)} mi</div></div></div>`).join("")}`
-    : `<div class="warn">No streets were marked on this drive. Next time, tap Starting street before recording and Next street at each intersection.</div>`)
+    : `<div class="warn">No streets were marked on this drive. Next time, tap Which road? before recording and Next street at each intersection.</div>`)
     + (assets.length || flags.length ? `<h3>Tags</h3>${assets.map(a => `<div class="vrow small"><b>${esc(a.type === "sign" ? "Sign" : "Inlet")}</b>&nbsp;${esc(a.kind || "")}${a.cond ? ` · ${esc(a.cond)}` : ""}${a.road ? ` · ${esc(a.road)}` : ""}</div>`).join("")}${flags.map(f => `<div class="vrow small"><b>Note</b>&nbsp;${esc(f.note || "")}${f.t != null ? ` · ${fmt(f.t)}` : ""}</div>`).join("")}` : "");
   if (VMAP) { VMAP.remove(); VMAP = null; }
   if (!window.L || !gps.length) { $("#vMap").hidden = true; return; }
@@ -185,17 +230,24 @@ $("#bOpenCam").onclick = async () => {
 function keepAwake() { if ("wakeLock" in navigator) navigator.wakeLock.request("screen").then(w => C.wake = w).catch(() => {}); }
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible" && (C.stream || C.walking)) keepAwake();
+  if (document.visibilityState === "visible" && !C.stream && !C.walking) projLoad();
   if (document.visibilityState === "hidden" && C.recording) { C.flags.push({ t: r1(now()), lat: C.last?.[1] ?? null, lon: C.last?.[2] ?? null, note: "App left the screen, recording may have paused" }); }
 });
 
-$("#bRec").onclick = () => C.recording ? stopRec() : startRec();
+window.addEventListener("focus", () => { if (!C.stream && !C.walking) projLoad(); });
+// Pick the road before recording. With a street list loaded, Start recording asks for the road first.
+$("#bRec").onclick = () => {
+  if (C.recording) return stopRec();
+  if (!C.pending && C.list.length) { C.wantStart = true; openSheet(); return; }
+  startRec();
+};
 function startRec() {
   const mime = pickMime(), hi = $("#cQual").value === "1080";
   try { C.rec = new MediaRecorder(C.stream, { mimeType: mime || undefined, videoBitsPerSecond: hi ? 5e6 : 2.5e6 }); }
   catch { C.rec = new MediaRecorder(C.stream); }
   C.mime = C.rec.mimeType || mime || "video/webm"; C.ext = /mp4/.test(C.mime) ? "mp4" : "webm";
   C.id = uid(); C.gps = []; C.segs = []; C.flags = []; C.assets = []; C.cur = null; C.chunk = 0;
-  const meta = () => ({ id: C.id, status: "recording", mime: C.mime, ext: C.ext, muni: $("#cMun").value.trim(), driver: $("#cDriver").value.trim(), started: new Date(C.t0).toISOString(), practice: C.practice, gps: C.gps, segs: C.segs, flags: C.flags, assets: C.assets, size: 0, duration: now() });
+  const meta = () => ({ id: C.id, status: "recording", mime: C.mime, ext: C.ext, muni: $("#cMun").value.trim(), pid: C.proj && normMuni(C.proj.municipality) === normMuni($("#cMun").value) ? C.proj.pid : "", qual: $("#cQual").value, driver: $("#cDriver").value.trim(), started: new Date(C.t0).toISOString(), practice: C.practice, gps: C.gps, segs: C.segs, flags: C.flags, assets: C.assets, size: 0, duration: now() });
   C.meta = meta;
   C.rec.ondataavailable = e => { if (e.data && e.data.size) { putChunk(C.id, C.chunk++, e.data); putDrive(meta()).catch(() => {}); } };
   C.rec.onstart = () => {
@@ -204,6 +256,7 @@ function startRec() {
     $("#bStreet").disabled = false; $("#bFlag").disabled = false; $("#bStop").textContent = "Stop drive";
     C.timer = setInterval(() => $("#recTime").textContent = fmt(now()), 500);
     if (C.pending) { const s = C.pending; C.pending = null; startStreet(s); toast(`Recording. Started ${s.road}`); }
+    else if (C.skipped) { C.skipped = false; toast("Recording. Tap Start street to name the road when you know it."); }
     else { toast("Recording"); openSheet(); }
   };
   C.rec.onstop = finish;
@@ -272,18 +325,23 @@ function streetBar() {
   const b = $("#streetBar");
   if (C.cur && C.cur.auto) b.innerHTML = `<div class="small"><span class="autotag">auto</span> Picked by GPS at ${fmt(C.cur.start)}</div><b>Now on: ${esc(C.cur.road)} (auto)</b>${C.cur.limits ? `<div class="lim">${esc(C.cur.limits)}</div>` : ""}<div class="small">Wrong street? Tap Next street to pick it.</div>`;
   else if (C.cur) b.innerHTML = `<div class="small">On since ${fmt(C.cur.start)}</div><b>${esc(C.cur.road)}</b>${C.cur.limits ? `<div class="lim">${esc(C.cur.limits)}</div>` : ""}`;
-  else if (!C.recording && C.pending) b.innerHTML = `<div class="small">Starting street</div><b>${esc(C.pending.road)}</b>${C.pending.limits ? `<div class="lim">${esc(C.pending.limits)}</div>` : ""}<div class="small">Tap Start recording when you're at the start.</div>`;
-  else b.innerHTML = `<span class="muted-l">${C.recording ? "Between streets. Tap Start street at the next one." : "Tap Starting street to name the first street, then Start recording."}</span>`;
-  $("#bStreet").textContent = C.recording ? (C.cur ? "Next street" : "Start street") : (C.pending ? "Change street" : "Starting street");
+  else if (!C.recording && C.pending) b.innerHTML = `<div class="small">Road to record</div><b class="pick">${esc(C.pending.road)}</b>${C.pending.limits ? `<div class="lim">${esc(C.pending.limits)}</div>` : ""}<div class="small">Tap Start recording when you're at the start of it.</div>`;
+  else b.innerHTML = `<span class="muted-l">${C.recording ? "Between streets. Tap Start street at the next one." : "Tap Which road? to pick the road, then Start recording."}</span>`;
+  $("#bStreet").textContent = C.recording ? (C.cur ? "Next street" : "Start street") : (C.pending ? "Change road" : "Which road?");
   $("#bEnd").disabled = !C.cur || !C.recording;
 }
 function startStreet(s) {
-  if (!C.recording) { C.pending = { id: s.id || "", code: s.code || "", road: s.road, limits: s.limits || "" }; closeSheet(); streetBar(); toast(`Starting street: ${s.road}`); return; }
+  if (!C.recording) {
+    C.pending = { id: s.id || "", code: s.code || "", road: s.road, limits: s.limits || "" };
+    const go = C.wantStart; closeSheet(); streetBar();
+    if (go) startRec(); else toast(`Road to record: ${s.road}`);
+    return;
+  }
   const t = r1(now());
   if (C.cur) C.cur.end = t;
   C.cur = { id: s.id || "", code: s.code || "", road: s.road, limits: s.limits || "", start: t, end: null };
   C.segs.push(C.cur);
-  const li = C.list.find(x => x.road === s.road && x.limits === (s.limits || "")); if (li) li.filmed = true;
+  const li = C.list.find(x => x.road === s.road && x.limits === (s.limits || "")); if (li) li.filmed = true; C.done.add(lkey(s));
   planManual(s);
   closeSheet(); streetBar(); toast(`Started ${s.road}`);
 }
@@ -291,22 +349,24 @@ $("#bStreet").onclick = openSheet;
 $("#bEnd").onclick = () => { if (!C.cur) return; C.cur.end = r1(now()); toast(`Ended ${C.cur.road}`); C.cur = null; streetBar(); };
 function openSheet() {
   $("#sheet").hidden = false; $("#sSearch").value = ""; $("#sRoad").value = ""; $("#sLim").value = ""; drawList();
-  $("#sheetH").textContent = C.cur ? `Next street after ${C.cur.road}` : C.recording ? "Which street are you on?" : "Which street are you starting on?";
+  $("#sheetH").textContent = C.cur ? `Next street after ${C.cur.road}` : C.recording ? "Which street are you on?" : C.wantStart ? "Pick the road before you start" : "Which road are you recording?";
+  $("#bSkip").hidden = !C.wantStart;
   $("#sheet").classList.toggle("nolist", !C.list.length);
   if (!C.list.length) setTimeout(() => $("#sRoad").focus(), 50);
 }
-function closeSheet() { $("#sheet").hidden = true; }
+function closeSheet() { $("#sheet").hidden = true; C.wantStart = false; }
 function drawList() {
   const q = $("#sSearch").value.toLowerCase();
   const items = C.list.map((s, i) => ({ s, i })).filter(({ s }) => `${s.code} ${s.road} ${s.limits}`.toLowerCase().includes(q));
   items.sort((a, b) => (a.s.filmed - b.s.filmed) || (a.i - b.i));
-  $("#sList").innerHTML = C.list.length ? (items.map(({ s, i }) => `<button data-i="${i}" class="${s.filmed ? "done" : ""}"><b>${esc(s.road)}</b><span>${esc([s.code, s.limits].filter(Boolean).join(" · ") || "No limits listed")}</span></button>`).join("") || `<div class="empty">No matches. Type the street below.</div>`)
+  $("#sList").innerHTML = C.list.length ? (items.map(({ s, i }) => `<button data-i="${i}" class="${s.filmed ? "done" : ""}${s.rated ? " rated" : ""}"><b>${esc(s.road)}</b><span>${esc([s.code, s.limits].filter(Boolean).join(" · ") || "No limits listed")}</span></button>`).join("") || `<div class="empty">No matches. Type the street below.</div>`)
     : `<div class="empty">No street list loaded. Type the street below.</div>`;
   $$("#sList [data-i]").forEach(b => b.onclick = () => startStreet(C.list[+b.dataset.i]));
 }
 $("#sSearch").oninput = drawList;
 $("#bSheetX").onclick = closeSheet;
-$("#bSNew").onclick = () => { const road = $("#sRoad").value.trim(); if (!road) return $("#sRoad").focus(); const s = { road, limits: $("#sLim").value.trim() }; C.list.push({ ...s, id: "", code: "" }); savePrefs(); startStreet(s); };
+$("#bSkip").onclick = () => { C.wantStart = false; closeSheet(); C.skipped = true; startRec(); };
+$("#bSNew").onclick = () => { const road = $("#sRoad").value.trim(); if (!road) return $("#sRoad").focus(); const s = { road, limits: $("#sLim").value.trim() }; C.extra.push({ ...s, id: "", code: "" }); C.list.push({ ...s, id: "", code: "" }); savePrefs(); startStreet(s); };
 // Tag: signs, stormwater inlets and road issues. The time and position are taken the moment Tag is tapped.
 C.tag = { ty: "sign", kind: { sign: "", inlet: "", issue: "" }, cond: "", side: "Right" };
 function chipRow(sel, items, cur, onPick) {
@@ -461,12 +521,12 @@ function planToday() { const d = PL.plan?.days.find(x => x.n === PL.day); return
 function planPrep() {
   const on = planSegsOn(); PL.ix = on.length && window.RRM ? RRM.prep(on.map(s => ({ id: s.id, geo: s.geo }))) : null;
   PL.byId = Object.fromEntries(on.map((s, i) => [s.id, { s, i }]));
-  C.list = C.list.filter(x => !x.plan);
-  if (!on.length) return;
+  C.planItems = [];
+  if (!on.length) return rebuildList();
   const today = planToday(), rank = new Map(today.map((id, i) => [id, i]));
   const items = on.map(s => ({ id: "", code: s.id, road: s.road, limits: s.limits, plan: true, day: s.day, filmed: (PL.prog[s.id] || 0) >= 0.8 }));
   items.sort((a, b) => (rank.has(a.code) ? rank.get(a.code) : 1e6) - (rank.has(b.code) ? rank.get(b.code) : 1e6));
-  C.list = items.concat(C.list); listInfo();
+  C.planItems = items; rebuildList();
 }
 function planDone(id) { return (PL.prog[id] || 0) >= 0.8; }
 function planCard() {
@@ -486,7 +546,7 @@ function planCard() {
     <button class="linkbtn" id="pClear" style="margin-top:10px">Remove this plan from the phone</button>`;
   const ds = $("#pDay"); if (ds) ds.onchange = () => { PL.day = +ds.value; planSavePref(); planPrep(); planCard(); };
   $("#pAuto").onchange = e => { PL.auto = e.target.checked; planSavePref(); };
-  $("#pClear").onclick = () => { if (!confirm("Remove the drive plan from this phone? Saved drives are kept.")) return; try { store().removeItem(PL_KEY); store().removeItem(PL_PROG); } catch {} PL.plan = null; PL.ix = null; C.list = C.list.filter(x => !x.plan); listInfo(); savePrefs(); planCard(); };
+  $("#pClear").onclick = () => { if (!confirm("Remove the drive plan from this phone? Saved drives are kept.")) return; try { store().removeItem(PL_KEY); store().removeItem(PL_PROG); } catch {} PL.plan = null; PL.ix = null; C.planItems = []; rebuildList(); savePrefs(); planCard(); };
 }
 // Called when the drive screen opens.
 function planDriveStart() {

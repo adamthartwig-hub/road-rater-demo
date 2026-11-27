@@ -126,3 +126,8 @@ body.viewing{overflow:hidden}
 .autotag{display:inline-block;background:#fff1d6;color:#7a4b00;font-weight:900;border-radius:4px;padding:0 5px;font-size:11.5px;text-transform:uppercase}
 @media (orientation:portrait){.pmap{left:12px;right:12px;width:auto}#pmap{height:30vh}}
 @media (orientation:landscape) and (max-height:500px){.pmap{bottom:calc(80px + env(safe-area-inset-bottom))}#pmap{height:38vh}}
+#bSkip{width:100%;margin:6px 0 4px}
+#bSkip[hidden]{display:none}
+.street b.pick{font-size:24px}
+.slist button.rated span::after{content:" · rated";color:var(--teal)}
+#listInfo b{color:inherit}

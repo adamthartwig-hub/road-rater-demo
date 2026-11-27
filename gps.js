@@ -10,7 +10,7 @@ function normRoad(s) { return String(s || "").toLowerCase().replace(/\b(street|s
 
 function sanitizeDrive(d) {
   const n = v => { v = Number(v); return Number.isFinite(v) ? v : null; }, str = v => (v == null ? "" : String(v));
-  return { id: str(d.id || uid()).replace(/[^a-z0-9]/gi, "") || uid(), video: str(d.video), municipality: str(d.municipality), driver: str(d.driver), started: str(d.started), duration: Math.max(0, n(d.duration) || 0), practice: !!d.practice,
+  return { id: str(d.id || uid()).replace(/[^a-z0-9]/gi, "") || uid(), video: str(d.video), municipality: str(d.municipality), driver: str(d.driver), started: str(d.started), quality: str(d.quality), duration: Math.max(0, n(d.duration) || 0), practice: !!d.practice,
     gps: (Array.isArray(d.gps) ? d.gps : []).filter(g => Array.isArray(g) && n(g[0]) != null && Math.abs(n(g[1])) <= 90 && Math.abs(n(g[2])) <= 180).map(g => [n(g[0]), n(g[1]), n(g[2]), n(g[3]) ?? 0, n(g[4])]),
     flags: (Array.isArray(d.flags) ? d.flags : []).filter(f => f && n(f.t) != null).map(f => ({ t: n(f.t), lat: n(f.lat), lon: n(f.lon), note: str(f.note), road: str(f.road) })) };
 }
@@ -71,18 +71,110 @@ async function phoneDrives() {
 function phoneDriveFile(m) {
   const safe = x => (x || "Drive").replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, ""), dt = new Date(m.started), p2 = n => String(n).padStart(2, "0");
   const base = `${safe(m.muni)}-${dt.getFullYear()}-${p2(dt.getMonth() + 1)}-${p2(dt.getDate())}-${p2(dt.getHours())}${p2(dt.getMinutes())}`, r = x => Math.round(x * 10) / 10;
-  const common = { type: "road-rater-drive", v: 1, municipality: m.muni, driver: m.driver, started: m.started, duration: r(m.duration || 0), practice: !!m.practice, gps: m.gps || [], flags: m.flags || [], assets: m.assets || [] };
+  const common = { type: "road-rater-drive", v: 1, municipality: m.muni, driver: m.driver, quality: m.qual ? m.qual + "p" : "", started: m.started, duration: r(m.duration || 0), practice: !!m.practice, gps: m.gps || [], flags: m.flags || [], assets: m.assets || [] };
   if (m.walk) return { ...common, walk: true, video: "", segments: [] };
   return { ...common, video: `${base}.${m.ext}`, segments: (m.segs || []).map(x => ({ id: x.id || "", code: x.code || "", road: x.road, limits: x.limits || "", start: r(x.start), end: x.end == null ? r(m.duration || x.start) : r(x.end), ...(x.auto ? { auto: true } : {}) })) };
 }
 async function loadPhoneDrives() {
   const list = await phoneDrives();
   if (!list.length) { toast("No drives saved on this device. Record one on the phone capture page first."); return 0; }
-  const out = list.map(m => importDrive(phoneDriveFile(m)));
+  const out = [];
+  for (const m of list) { out.push(importDrive(phoneDriveFile(m))); if (!m.walk) await phoneAttachVideo(m); S.phoneIn = [...new Set([...(S.phoneIn || []), m.id])]; }
+  VID.key = null;
   const L2 = out.reduce((a, r) => a + r.linked, 0), A = out.reduce((a, r) => a + r.added, 0), G = out.reduce((a, r) => a + r.tags, 0), P = out.reduce((a, r) => a + r.points, 0);
   toast(`${out.length} drive${out.length === 1 ? "" : "s"} loaded from this device: ${L2 + A} street segment${L2 + A === 1 ? "" : "s"}${G ? `, ${G} tags` : ""}${P ? "" : ". No GPS was recorded, so nothing can go on the map"}`, 5000);
   MAP.fitKey = null; renderAll(); return out.length;
 }
+/* ---------- the project and the phone capture page on the same device ----------
+   The street list goes to the capture page through browser storage, and drives recorded there come back by themselves. */
+const PROJ_KEY = "rrproj", PH = { busy: false, again: false, undo: null, t: 0 };
+function projPid() { if (!S.project.pid) S.project.pid = uid(); return S.project.pid; }
+function projShare() {
+  try {
+    const st = self["local" + "Storage"];
+    if (!hasProject()) { st.removeItem(PROJ_KEY); return; }
+    st.setItem(PROJ_KEY, JSON.stringify({ type: "road-rater-project", v: 1, pid: projPid(), municipality: S.project.municipality, made: new Date().toISOString(),
+      segs: S.segments.map(s => ({ id: s.id, code: s.code, pid: s.pid || "", road: s.road, limits: s.limits, filmed: !!s.video, rated: !!(s.nr || s.r?.final) })) }));
+  } catch (e) { console.warn("street list not shared", e); }
+}
+const normMuni = x => String(x || "").toLowerCase().replace(/\b(township|twp|borough|boro|city|town|village|of)\b/g, "").replace(/[^a-z0-9]/g, "");
+// A drive belongs to this project when it was recorded with this project's street list, or in the same municipality.
+function phoneMine(m) { if (m.pid && S.project.pid && m.pid === S.project.pid) return true; const a = normMuni(m.muni); return !!a && a === normMuni(S.project.municipality); }
+async function phoneVideoFile(m) {
+  try {
+    const db = await capDB(), ch = await new Promise(ok => { const q = db.transaction("chunks").objectStore("chunks").getAll(IDBKeyRange.bound(m.id + ":", m.id + ":\uffff")); q.onsuccess = () => ok(q.result || []); q.onerror = () => ok([]); });
+    if (!ch.length) return null; const type = m.mime || "video/" + m.ext;
+    return new File([new Blob(ch, { type })], phoneDriveFile(m).video, { type });
+  } catch (e) { return null; }
+}
+// The video stays on the device, so it is attached again each time the project opens here.
+async function phoneAttachVideo(m) {
+  const name = phoneDriveFile(m).video; if (VID.files.has(normName(name))) return false;
+  const f = await phoneVideoFile(m); if (!f) return false; addVideos([f]); return true;
+}
+const plural2 = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+async function phoneAutoCheck() {
+  if (PH.busy) { PH.again = true; return; }
+  if (!hasProject()) return;
+  PH.busy = true;
+  try {
+    const list = (await phoneDrives()).sort((a, b) => String(a.started).localeCompare(String(b.started)));
+    if (!list.length) return;
+    const has = m => !m.walk && (S.drives || []).some(d => normName(d.video) === normName(phoneDriveFile(m).video));
+    let vids = 0;
+    for (const m of list) if (has(m) && await phoneAttachVideo(m)) vids++;
+    const seen = new Set(S.phoneIn || []), fresh = list.filter(m => !seen.has(m.id) && !has(m) && phoneMine(m));
+    if (!fresh.length) { if (vids) { VID.key = null; renderAll(); } return; }
+    const snap = JSON.stringify({ segments: S.segments, drives: S.drives, assets: S.assets, route: S.route, phoneIn: S.phoneIn || [] }), addedVids = [];
+    const lines = []; let firstSeg = null;
+    for (const m of fresh) {
+      const f = phoneDriveFile(m), r = importDrive(f);
+      if (!m.walk && await phoneAttachVideo(m)) addedVids.push(normName(f.video));
+      const assets = m.assets || [], flags = m.flags || [];
+      if (m.walk) { lines.push(`Walk: ${plural2(r.tags, "tag")}`); continue; }
+      for (const x of f.segments) {
+        const z = S.segments.find(q => normName(q.video) === normName(f.video) && Math.abs((+q.cs || 0) - x.start) < 0.2), tr = z && segTrack(z), miles = tr ? gpsMiles(tr) : 0; if (z && !firstSeg) firstSeg = z.id;
+        const on = a => (a.road || "") === x.road, sg = assets.filter(a => on(a) && a.type === "sign").length, il = assets.filter(a => on(a) && a.type === "inlet").length, is = flags.filter(on).length;
+        lines.push(`${x.road}: ${addedVids.includes(normName(f.video)) ? "video added" : "video times added"}${miles ? `, ${miles.toFixed(2)} mi` : ""}${sg ? `, ${plural2(sg, "sign")}` : ""}${il ? `, ${plural2(il, "inlet")}` : ""}${is ? `, ${plural2(is, "road issue")}` : ""}`);
+      }
+      if (!f.segments.length) lines.push(`A drive with no road picked: ${plural2(assets.length, "tag")}. Set the road for it on the Rate streets step.`);
+    }
+    S.phoneIn = [...new Set([...(S.phoneIn || []), ...fresh.map(m => m.id)])];
+    PH.undo = { snap, vids: addedVids };
+    persist(); VID.key = null; if (typeof MAP !== "undefined") MAP.fitKey = null; renderAll();
+    phoneNote(lines, fresh.length, firstSeg);
+  } finally { PH.busy = false; if (PH.again) { PH.again = false; setTimeout(phoneAutoCheck, 50); } }
+}
+function phoneNote(lines, n, segId) {
+  let el = document.getElementById("impNote"); if (!el) { el = document.createElement("div"); el.id = "impNote"; el.className = "imp-note"; el.setAttribute("role", "status"); document.body.appendChild(el); }
+  const many = lines.length > 6;
+  el.innerHTML = `<div class="imp-h"><b>${n === 1 ? "Your drive from this phone is in" : `${n} drives from this phone are in`}</b><button type="button" class="imp-x" data-x aria-label="Close">Close</button></div>
+    <ul>${(many ? lines.slice(0, 5) : lines).map(l => `<li>${esc(l)}</li>`).join("")}${many ? `<li>and ${lines.length - 5} more roads</li>` : ""}</ul>
+    <p class="small muted">Nothing was rated. The ratings are still yours to set.</p>
+    <div class="row"><button type="button" class="btn sec sm" data-undo>Undo</button><button type="button" class="btn sm" data-rate>Rate these roads</button></div>`;
+  el.hidden = false;
+  el.querySelector("[data-x]").onclick = () => { el.hidden = true; };
+  el.querySelector("[data-rate]").onclick = () => { el.hidden = true; if (segId && S.segments.some(x => x.id === segId)) ui.sel = segId; go("rate"); };
+  el.querySelector("[data-undo]").onclick = () => { phoneUndo(); el.hidden = true; };
+  clearTimeout(PH.t); PH.t = setTimeout(() => { el.hidden = true; }, 60000);
+}
+function phoneUndo() {
+  const u = PH.undo; if (!u) return; PH.undo = null;
+  const o = JSON.parse(u.snap); S.segments = o.segments; S.drives = o.drives; S.assets = o.assets; S.route = o.route;
+  // the drive stays marked as seen, so it doesn't come straight back. The Load drives from this device button still brings it in.
+  for (const k of u.vids) { const f = VID.files.get(k); if (f) { try { URL.revokeObjectURL(f.url); } catch (e) {} VID.files.delete(k); } }
+  persist(); VID.key = null; if (typeof MAP !== "undefined") MAP.fitKey = null; renderAll();
+  toast("Undone. To bring the drive back, use Load drives from this device on the Add drives step.", 5000);
+}
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") phoneAutoCheck(); });
+window.addEventListener("focus", () => phoneAutoCheck());
+// Opening the capture page: share the street list first. On a phone, open it in the same tab; its Rating app link comes back here.
+function captureSameTab() { return matchMedia("(max-width: 760px)").matches || matchMedia("(display-mode: standalone)").matches || !!navigator.standalone || /iPhone|iPad|Android/i.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1); }
+document.addEventListener("click", e => {
+  const a = e.target.closest && e.target.closest('a[href^="capture.html"]'); if (!a) return;
+  projShare();
+  if (captureSameTab()) { e.preventDefault(); const go2 = () => { location.href = a.getAttribute("href"); }; (typeof autoWrite === "function" ? autoWrite() : Promise.resolve()).then(go2, go2); }
+}, true);
 async function readDriveFiles(files) {
   const out = [];
   for (const f of files) {

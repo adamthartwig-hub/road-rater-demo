@@ -69,6 +69,7 @@ function autoDB() {
 }
 function autoWrite() {
   clearTimeout(AUTO.h); AUTO.h = 0;
+  if (typeof projShare === "function") projShare();
   const rec = { at: Date.now(), dirty, tab: ui.tab, sub: ui.sub, S: JSON.parse(JSON.stringify(S)) };
   return autoDB().then(db => new Promise((ok, no) => { const t = db.transaction("draft", "readwrite"); t.objectStore("draft").put(rec, "current"); t.oncomplete = () => { AUTO.at = rec.at; renderMeta(); ok(); }; t.onerror = () => no(t.error); }))
     .catch(() => {});
@@ -224,7 +225,7 @@ $("#bHome").onclick = () => go("welcome");
 $("#fileOpen").onchange = e => {
   const f = e.target.files[0]; if (!f) return;
   if (/\.xlsx$/i.test(f.name)) { importExcel(f); e.target.value = ""; return; }
-  f.text().then(t => { try { const d = JSON.parse(t); if (d.type === "road-rater-drive") { const r = importDrive(d); toast(r.walk ? `Walk file loaded: ${r.tags} new tag${r.tags === 1 ? "" : "s"}` : `Drive file loaded: ${r.linked} linked, ${r.added} added${r.tags ? `, ${r.tags} sign and inlet tags` : ""}`); if (ui.tab === "welcome") go("drives"); else renderAll(); return; } if (!d.segments) throw 0; const conv = migrateScale(d); S = sanitize(Object.assign(blank(), d)); ui.sel = null; dirty = conv; MAP.fitKey = null; go(resumeStep()); conv ? toast(CONVERTED_MSG, 5000) : toast(`Project opened: ${S.project.municipality || f.name}`); } catch (err) { if (err) console.warn(err); toast("That file isn't a Road Rater project"); } });
+  f.text().then(t => { try { const d = JSON.parse(t); if (d.type === "road-rater-drive") { const r = importDrive(d); toast(r.walk ? `Walk file loaded: ${r.tags} new tag${r.tags === 1 ? "" : "s"}` : `Drive file loaded: ${r.linked} linked, ${r.added} added${r.tags ? `, ${r.tags} sign and inlet tags` : ""}`); if (ui.tab === "welcome") go("drives"); else renderAll(); return; } if (!d.segments) throw 0; const conv = migrateScale(d); S = sanitize(Object.assign(blank(), d)); ui.sel = null; dirty = conv; MAP.fitKey = null; go(resumeStep()); conv ? toast(CONVERTED_MSG, 5000) : toast(`Project opened: ${S.project.municipality || f.name}`); projShare(); setTimeout(phoneAutoCheck, 400); } catch (err) { if (err) console.warn(err); toast("That file isn't a Road Rater project"); } });
   e.target.value = "";
 };
 // Anything with data-go="step" moves to that step or tool.
@@ -248,7 +249,7 @@ function renderMore() {
     ${TOOLS.map(t => `<button type="button" role="menuitem" class="more-i ${ui.tab === t.k ? "on" : ""}" data-go="${t.k}"><b>${t.label}</b><span>${t.sub}</span></button>`).join("")}
     <div class="more-sep"></div>
     <button type="button" role="menuitem" class="more-i" data-act="open"><b>Open a saved project</b><span>A project file (.json), drive file or Excel inventory.</span></button>
-    <a class="more-i" role="menuitem" href="capture.html" target="_blank" rel="noopener"><b>Phone capture page</b><span>Record drives with your phone.</span></a>
+    <a class="more-i" role="menuitem" href="capture.html" target="_blank" rel="noopener"><b>Record a road</b><span>Open the phone camera page with this project's street list.</span></a>
     <button type="button" role="menuitem" class="more-i" data-act="new"><b>Start a new municipality</b><span>Clears the current project from this browser.</span></button>
     <button type="button" role="menuitem" class="more-i" data-go="welcome"><b>Start screen</b><span>The welcome screen and how it works.</span></button>${fb}`;
   $$("[data-act]", $("#moreMenu")).forEach(b => b.onclick = () => { closeMore(); b.dataset.act === "open" ? $("#fileOpen").click() : newProject(); });
@@ -267,7 +268,9 @@ function sanitize(d) {
   const num = (v, lo, hi) => { v = Number(v); return Number.isFinite(v) && v >= lo && v <= hi ? Math.round(v) : null; };
   const str = v => (v == null ? "" : String(v));
   const tnum = v => { if (v == null || v === "") return null; v = Number(v); return Number.isFinite(v) && v >= 0 ? Math.round(v * 10) / 10 : null; };
-  d.project = { municipality: str(d.project?.municipality), rater: str(d.project?.rater), season: str(d.project?.season), notes: str(d.project?.notes), notice: str(d.project?.notice), credit: str(d.project?.credit), county: str(d.project?.county), state: str(d.project?.state ?? "Pennsylvania") };
+  d.project = { municipality: str(d.project?.municipality), rater: str(d.project?.rater), season: str(d.project?.season), notes: str(d.project?.notes), notice: str(d.project?.notice), credit: str(d.project?.credit), county: str(d.project?.county), state: str(d.project?.state ?? "Pennsylvania"), ...(d.project?.pid ? { pid: str(d.project.pid).replace(/[^a-z0-9]/gi, "") } : {}) };
+  // drives from the phone capture page on this device that were already brought in
+  d.phoneIn = (Array.isArray(d.phoneIn) ? d.phoneIn : []).map(str).filter(Boolean).slice(-500);
   d.segments = (Array.isArray(d.segments) ? d.segments : []).map(s => {
     const notes = [str(s.notes), str(s.r?.notes)].filter(Boolean).join(" ");
     return { id: str(s.id || uid()).replace(/[^a-z0-9]/gi, "") || uid(), code: str(s.code), road: str(s.road), limits: str(s.limits) || [str(s.from), str(s.to)].filter(Boolean).join(" to "),
@@ -438,12 +441,17 @@ function areaBindMsg() {
 }
 
 /* ---------- step 3: drives ---------- */
+// Record a road on this phone: the capture page gets this project's street list, and the drive fills in here when you come back.
+function recordCard() {
+  return `<div class="card rec-card"><h3>Record a road with this phone</h3><p class="small">Pick the road from your street list, film it, and come back here. The video, times, miles and tags fill in on that road by themselves.</p><a class="btn big" href="capture.html" target="_blank" rel="noopener">Record a road</a></div>`;
+}
 function rDrives() {
   const el = $("#tab-drives"), drives = S.drives || [], n = S.segments.length, vs = videoStats(S.segments);
   const vids = drives.filter(d => d.video && VID.files.has(normName(d.video))).length;
   el.innerHTML = `${stepHead("drives", "Add your drives", n ? "Add any other drives, or tap <b>Next</b> to start rating. Each street you named while driving is now on the list to rate." : "Load the drives you recorded with the phone capture page. Each street you named while driving becomes a street to rate.")}
   <div class="split drv-split">
     <div class="stack">
+      ${recordCard()}
       <div class="card hl" id="devCard" hidden></div>
       <div class="card">
         <h3>Load drive files and videos</h3>
@@ -455,9 +463,9 @@ function rDrives() {
       <details class="card fold" ${!n && !drives.length ? "open" : ""}><summary><h3>Haven't recorded yet?</h3></summary>
         <ol class="plain-steps">
           <li>On your phone, open the <a href="capture.html" target="_blank" rel="noopener">phone capture page</a>. Add it to the home screen when it asks.</li>
-          <li>Tap <b>Open camera</b>, mount the phone on the windshield, and tap <b>Starting street</b> to name the first street.</li>
+          <li>Tap <b>Open camera</b>, mount the phone on the windshield, tap <b>Which road?</b> and pick the road from your street list.</li>
           <li>Drive. At each cross street tap <b>End street</b> and name the next one.</li>
-          <li>When you finish, the drive is saved on the phone. On the same phone or iPad, come back here and tap <b>Load drives from this device</b>. Otherwise send the video and .drive.json file to this computer.</li>
+          <li>When you finish, the drive is saved on the phone. On the same phone or iPad, come back here: drives for this municipality fill in by themselves. Otherwise send the video and .drive.json file to this computer.</li>
         </ol>
         <a class="btn sec" href="capture.html" target="_blank" rel="noopener">Open the phone capture page</a>
       </details>
@@ -472,7 +480,7 @@ function rDrives() {
       <div class="card">
         <h3>Loaded so far</h3>
         ${n || drives.length ? `<div class="statrow"><div><b>${drives.length}</b><span>${drives.length === 1 ? "drive" : "drives"}</span></div><div><b>${n}</b><span>${n === 1 ? "street to rate" : "streets to rate"}</span></div><div><b>${vs.loaded}</b><span>${vs.loaded === 1 ? "video on this computer" : "videos on this computer"}</span></div></div>
-          ${drives.length ? `<div class="drvlist">${drives.map(d => `<div class="drv"><span class="drv-ok ${d.video && VID.files.has(normName(d.video)) ? "on" : ""}" title="${d.video && VID.files.has(normName(d.video)) ? "Video loaded" : "Video not loaded yet"}">${d.video && VID.files.has(normName(d.video)) ? CHECK_SVG : ""}</span><span><b>${esc(d.video || "Walk")}</b><br><span class="small muted">${d.started && !isNaN(new Date(d.started)) ? new Date(d.started).toLocaleDateString() + " · " : ""}${fmtClipTime(d.duration)} · ${gpsMiles(d.gps).toFixed(2)} mi${d.practice ? " · practice GPS" : ""}</span></span></div>`).join("")}</div>
+          ${drives.length ? `<div class="drvlist">${drives.map(d => `<div class="drv"><span class="drv-ok ${d.video && VID.files.has(normName(d.video)) ? "on" : ""}" title="${d.video && VID.files.has(normName(d.video)) ? "Video loaded" : "Video not loaded yet"}">${d.video && VID.files.has(normName(d.video)) ? CHECK_SVG : ""}</span><span><b>${esc(d.video || "Walk")}</b><br><span class="small muted">${d.started && !isNaN(new Date(d.started)) ? new Date(d.started).toLocaleDateString() + " · " : ""}${fmtClipTime(d.duration)} · ${gpsMiles(d.gps).toFixed(2)} mi${d.driver ? ` · ${esc(d.driver)}` : ""}${d.quality ? ` · ${esc(d.quality)}` : ""}${d.practice ? " · practice GPS" : ""}</span></span></div>`).join("")}</div>
           ${drives.length > vids ? `<p class="small muted" style="margin:8px 0 0">${plural(drives.length - vids, "drive")} without the video loaded. You can rate without it, but the video makes rating much easier.</p>` : ""}` : ""}
           <button type="button" class="linkbtn" data-go="inventory" style="margin:10px 0 0">See and edit the street list</button>`
         : `<p class="small muted" style="margin:0">Nothing loaded yet. Your drives show up here and on the map.</p>`}
@@ -494,7 +502,8 @@ function rDrives() {
   $("#dCsvIn").onchange = e => { const f = e.target.files[0]; if (f) f.text().then(importCSV); e.target.value = ""; };
   $("#dTemplate").onclick = () => exportExcel(true);
   phoneDrives().then(l => { const c = $("#devCard"); if (!c || !l.length) return; c.hidden = false;
-    c.innerHTML = `<h3>Drives recorded on this device</h3><p class="small">${plural(l.length, "drive")} from the phone capture page ${l.length === 1 ? "is" : "are"} saved on this phone or iPad. Load ${l.length === 1 ? "it" : "them"} to add the streets and GPS.</p><button type="button" class="btn teal big" id="bPhoneDrv">Load ${plural(l.length, "drive")} from this device</button>`;
+    const seen = new Set(S.phoneIn || []), inn = l.filter(m => m.walk ? seen.has(m.id) : (S.drives || []).some(d => d.video && normName(d.video) === normName(phoneDriveFile(m).video))).length, other = l.length - inn;
+    c.innerHTML = `<h3>Drives recorded on this device</h3><p class="small">${plural(l.length, "drive")} from the phone capture page ${l.length === 1 ? "is" : "are"} saved on this phone or iPad. ${other ? `${other === l.length ? "" : `${inn} already in this project. `}Drives for ${esc(S.project.municipality || "this municipality")} come in by themselves. Load the others here to add their streets, GPS and video.` : `${l.length === 1 ? "It is" : "All of them are"} already in this project.`}</p><button type="button" class="btn ${other ? "teal big" : "sec"}" id="bPhoneDrv">${other ? `Load ${plural(l.length, "drive")} from this device` : `Load ${l.length === 1 ? "it" : "them"} again`}</button>`;
     $("#bPhoneDrv").onclick = () => loadPhoneDrives(); });
   mapView($(".map-host", el), "drives");
 }
@@ -737,7 +746,7 @@ function rRate() {
   const vf = videoFor(s);
   const nDone = rated().length + S.segments.filter(x => x.nr).length, allDone = nDone >= S.segments.length;
   el.innerHTML = `${stepHead("rate", "Rate each street", allDone ? "Every street has a rating. Check any of them again, or tap <b>Next</b> to check coverage." : `Pick a street on the list, ${vf ? "watch the clip" : "load the drive video"}, and mark what you see. The app suggests a rating. Tap <b>Save rating and go to next</b>.`)}
-  <div class="rate-progress" aria-label="Rating progress"><div class="rp-bar"><div style="width:${Math.round(nDone / S.segments.length * 100)}%"></div></div><span><b>${rated().length} of ${S.segments.length}</b> streets rated${S.segments.some(x => x.nr) ? `, ${S.segments.filter(x => x.nr).length} to re-shoot` : ""}</span></div>
+  <div class="rate-progress" aria-label="Rating progress"><div class="rp-bar"><div style="width:${Math.round(nDone / S.segments.length * 100)}%"></div></div><span><b>${rated().length} of ${S.segments.length}</b> streets rated${S.segments.some(x => x.nr) ? `, ${S.segments.filter(x => x.nr).length} to re-shoot` : ""}</span><a class="btn sec sm rec-link" href="capture.html" target="_blank" rel="noopener">Record a road</a></div>
   <div class="rate-layout">
     <div class="card seglist">
       <div class="filters">
@@ -1147,7 +1156,7 @@ autoRead().then(d => {
       tab = d.tab && d.tab !== "welcome" && document.getElementById("tab-" + d.tab) ? d.tab : resumeStep(); if (d.sub) ui.sub = d.sub;
       toast(`Picked up where you left off: ${S.project.municipality || "your project"}, autosaved ${new Date(d.at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`, 5000); } catch (e) { S = blank(); tab = "welcome"; }
   }
-  go(tab); renderMeta();
+  go(tab); renderMeta(); projShare(); setTimeout(phoneAutoCheck, 400);
 });
 
 /* Home screen install and offline use */

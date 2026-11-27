@@ -87,10 +87,10 @@
     <div class="hud-r"><b id="spd">–</b> mph</div>
   </div>
   <div class="pmap" id="pmapBox" hidden><div class="pm-h"><div class="pm-bar" id="pmBar"></div><button class="mapt" id="bMapT" type="button">Hide map</button></div><div id="pmap" role="region" aria-label="Map of today's streets"></div><div class="pm-key"><span><i style="background:#e03131"></i>To drive</span><span><i style="background:#f08c00"></i>Partly</span><span><i style="background:#2b8a3e"></i>Done</span><span><i style="background:#1971c2;height:8px;width:8px;border-radius:50%"></i>You</span></div></div>
-  <div class="street" id="streetBar"><span class="muted-l">Tap Starting street to name the first street, then Start recording.</span></div>
+  <div class="street" id="streetBar"><span class="muted-l">Tap Which road? to pick the road, then Start recording.</span></div>
   <div class="ctrl">
     <button class="cbtn rec-btn" id="bRec">Start recording</button>
-    <button class="cbtn" id="bStreet">Starting street</button>
+    <button class="cbtn" id="bStreet">Which road?</button>
     <button class="cbtn" id="bEnd" disabled>End street</button>
     <button class="cbtn flag" id="bFlag" disabled>Tag</button>
     <button class="cbtn stop" id="bStop">Close</button>
@@ -130,11 +130,12 @@
 <div class="sheet-bg" id="sheet" hidden>
   <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetH">
     <div class="row"><h3 id="sheetH">Which street?</h3><span class="spacer"></span><button class="btn sec sm" id="bSheetX">Cancel</button></div>
+    <button class="btn sec" id="bSkip" hidden>Skip, name it later</button>
     <input id="sSearch" placeholder="Search the list" autocomplete="off">
     <div id="sList" class="slist"></div>
     <div class="newst">
       <div class="small muted">Not on the list</div>
-      <div class="row"><input id="sRoad" placeholder="Street name" autocomplete="off"><input id="sLim" placeholder="From and to (optional)" autocomplete="off"></div>
+      <div class="row"><input id="sRoad" placeholder="Street name" autocomplete="off"><input id="sLim" placeholder="From and to" autocomplete="off"></div>
       <button class="btn" id="bSNew">Start this street</button>
     </div>
   </div>
