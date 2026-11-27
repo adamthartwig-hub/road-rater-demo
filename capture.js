@@ -90,15 +90,17 @@ async function renderDrives() {
   $("#driveList").innerHTML = done.length ? done.map(m => {
     const n = names(m), mi = trackMiles(m.gps);
     if (m.walk) return `<div class="drive-item"><b>${esc(m.muni || "Walk")}: walk</b>${m.practice ? ` <span class="muted">(practice GPS)</span>` : ""}<div class="muted">${new Date(m.started).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })} · ${fmt(m.duration)} · ${tagCount(m)}</div>
-      <div class="row"><button class="btn sm" data-drv="${m.id}">Save walk file</button><button class="btn danger sm" data-del="${m.id}">Delete</button></div>
+      <div class="row"><button class="btn sec sm" data-view="${m.id}">View map</button><button class="btn sm" data-drv="${m.id}">Save walk file</button><button class="btn danger sm" data-del="${m.id}">Delete</button></div>
       <div class="small muted" style="margin-top:6px">${esc(n.drive)}</div></div>`;
     return `<div class="drive-item"><b>${esc(m.muni || "Drive")}</b>${m.practice ? ` <span class="muted">(practice GPS)</span>` : ""}<div class="muted">${new Date(m.started).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })} · ${fmt(m.duration)} · ${mi.toFixed(2)} mi · ${m.segs.length} street${m.segs.length === 1 ? "" : "s"} · ${tagCount(m)} · ${(m.size / 1e6).toFixed(0)} MB</div>
       ${m.segs.length ? `<div class="small" style="margin-top:4px">${m.segs.map(s => `${esc(s.road)} <span class="muted">${fmt(s.start)}</span>`).join(" · ")}</div>` : `<div class="small warn-t" style="margin-top:4px">No streets were marked. You can still match the video to streets in the rating app with each segment's video time.</div>`}
+      <div class="row"><button class="btn sec sm" data-view="${m.id}">View map and streets</button></div>
       <div class="row"><button class="btn sm" data-both="${m.id}">Save video and street data</button><button class="btn sec sm" data-vid="${m.id}">Video only</button><button class="btn sec sm" data-drv="${m.id}">Data only</button><button class="btn danger sm" data-del="${m.id}">Delete</button></div>
       <div class="small muted" style="margin-top:6px">${esc(n.video)} and ${esc(n.drive)}</div></div>`;
   }).join("") + est : `<span>No drives yet.</span>${est}`;
   $$("[data-vid]").forEach(b => b.onclick = () => saveVideo(b.dataset.vid, b));
   $$("[data-both]").forEach(b => b.onclick = () => saveBoth(b.dataset.both, b));
+  $$("[data-view]").forEach(b => b.onclick = () => viewDrive(b.dataset.view));
   $$("[data-drv]").forEach(b => b.onclick = async () => { const m = await getDrive(b.dataset.drv); download(names(m).drive, new Blob([JSON.stringify(driveFile(m))], { type: "application/json" })); });
   $$("[data-del]").forEach(b => b.onclick = async () => { if (!confirm("Delete this drive from the phone? Save the video and drive file first.")) return; await delDrive(b.dataset.del); renderDrives(); });
   $$("[data-recover]").forEach(b => b.onclick = async () => {
@@ -119,6 +121,36 @@ async function saveBoth(id, btn) {
   download(n.drive, data); setTimeout(() => download(n.video, blob), 600);
   if (btn) { btn.textContent = "Downloaded both files"; setTimeout(() => btn.textContent = "Save video and street data", 2500); }
 }
+/* ---------- drive viewer: map of the GPS track, streets and tags ---------- */
+const VCOL = ["#1f6feb", "#d9480f", "#2b8a3e", "#ae3ec9", "#e67700", "#0c8599", "#c2255c", "#5c940d", "#364fc7", "#a61e4d"];
+let VMAP = null;
+async function viewDrive(id) {
+  const m = await getDrive(id); if (!m) return;
+  const gps = m.gps || [], segs = m.segs || [], assets = m.assets || [], flags = m.flags || [];
+  $("#vTitle").textContent = `${m.muni || (m.walk ? "Walk" : "Drive")}${m.walk ? ": walk" : ""}`;
+  $("#vSub").textContent = `${new Date(m.started).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })} · ${fmt(m.duration)} · ${trackMiles(gps).toFixed(2)} mi · ${gps.length} GPS points${m.practice ? " · practice GPS" : ""}`;
+  $("#viewSheet").hidden = false; document.body.classList.add("viewing");
+  $("#vMsg").innerHTML = gps.length ? "" : `<div class="warn"><b>No GPS was recorded on this drive</b>, so it can't be placed on a map. On iPhone, open Settings, Privacy and Security, Location Services, and make sure Location Services is on and Safari Websites is set to While Using the App. Then allow location when the capture page asks. The video and street times were still saved.</div>`;
+  const at = t => { let best = null; for (const g of gps) { if (g[0] <= t) best = g; else break; } return best || gps[0]; };
+  const coll = (a, b) => gps.filter(g => g[0] >= a && g[0] <= b).map(g => [g[1], g[2]]);
+  $("#vList").innerHTML = m.walk ? "" : (segs.length ? `<h3>Streets on this drive</h3>${segs.map((x, i) => `<div class="vrow"><span class="vsw" style="background:${VCOL[i % VCOL.length]}"></span><div><b>${esc(x.road)}</b>${x.limits ? ` <span class="muted">${esc(x.limits)}</span>` : ""}<div class="small muted">Video ${fmt(x.start)} to ${fmt(x.end == null ? m.duration : x.end)} · ${trackMiles(gps, x.start, x.end == null ? Infinity : x.end).toFixed(2)} mi</div></div></div>`).join("")}`
+    : `<div class="warn">No streets were marked on this drive. Next time, tap Starting street before recording and Next street at each intersection.</div>`)
+    + (assets.length || flags.length ? `<h3>Tags</h3>${assets.map(a => `<div class="vrow small"><b>${esc(a.type === "sign" ? "Sign" : "Inlet")}</b>&nbsp;${esc(a.kind || "")}${a.cond ? ` · ${esc(a.cond)}` : ""}${a.road ? ` · ${esc(a.road)}` : ""}</div>`).join("")}${flags.map(f => `<div class="vrow small"><b>Note</b>&nbsp;${esc(f.note || "")}${f.t != null ? ` · ${fmt(f.t)}` : ""}</div>`).join("")}` : "");
+  if (VMAP) { VMAP.remove(); VMAP = null; }
+  if (!window.L || !gps.length) { $("#vMap").hidden = true; return; }
+  $("#vMap").hidden = false;
+  const map = VMAP = L.map("vMap", { zoomControl: true });
+  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors' }).addTo(map);
+  const all = gps.map(g => [g[1], g[2]]), grp = [];
+  grp.push(L.polyline(all, { color: "#6b7785", weight: 4, opacity: .6, dashArray: segs.length ? "6 6" : null }).addTo(map));
+  segs.forEach((x, i) => { const line = coll(x.start, x.end == null ? Infinity : x.end); if (line.length > 1) grp.push(L.polyline(line, { color: VCOL[i % VCOL.length], weight: 7, opacity: .9 }).bindPopup(`<b>${esc(x.road)}</b><br>${esc(x.limits || "")}<br>Video ${fmt(x.start)}`).addTo(map)); });
+  L.circleMarker(all[0], { radius: 7, color: "#fff", weight: 2, fillColor: "#2b8a3e", fillOpacity: 1 }).bindTooltip("Start").addTo(map);
+  L.circleMarker(all[all.length - 1], { radius: 7, color: "#fff", weight: 2, fillColor: "#c92a2a", fillOpacity: 1 }).bindTooltip("End").addTo(map);
+  assets.filter(a => a.lat != null).forEach(a => L.circleMarker([a.lat, a.lon], { radius: 6, color: "#fff", weight: 2, fillColor: a.type === "sign" ? "#0A2B50" : "#0c8599", fillOpacity: 1 }).bindPopup(`<b>${a.type === "sign" ? "Sign" : "Inlet"}</b> ${esc(a.kind || "")}`).addTo(map));
+  flags.forEach(f => { const g = f.lat != null ? [f.lat, f.lon] : (f.t != null && at(f.t) ? [at(f.t)[1], at(f.t)[2]] : null); if (g) L.circleMarker(g, { radius: 6, color: "#fff", weight: 2, fillColor: "#f08c00", fillOpacity: 1 }).bindPopup(esc(f.note || "Road issue")).addTo(map); });
+  setTimeout(() => { map.invalidateSize(); map.fitBounds(L.latLngBounds(all), { padding: [24, 24], maxZoom: 17 }); }, 60);
+}
+$("#bViewX").onclick = () => { $("#viewSheet").hidden = true; document.body.classList.remove("viewing"); if (VMAP) { VMAP.remove(); VMAP = null; } };
 async function saveVideo(id, btn) {
   const m = await getDrive(id), ch = await getChunks(id), n = names(m);
   const blob = new Blob(ch, { type: m.mime || "video/" + m.ext });

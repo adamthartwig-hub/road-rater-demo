@@ -221,6 +221,7 @@ function rSetup() {
       </div>
       <div class="row" style="margin-top:14px">
         <button class="btn sec sm" id="bSample">Open the ${esc(EX.name)} example</button>
+        <button class="btn sm" id="bPhoneDrvS" hidden>Load drives from this device</button>
         <button class="btn sec sm" id="bImport">Import CSV</button>
         <button class="btn danger sm" id="bClear">Start a new project</button>
       </div>
@@ -267,6 +268,7 @@ function rSetup() {
   $("#bImport").onclick = () => $("#csvIn").click();
   $("#csvIn").onchange = e => { const f = e.target.files[0]; if (f) f.text().then(importCSV); e.target.value = ""; };
   $("#bSample").onclick = () => confirmBox(`Open the ${EX.name} example? This replaces the current project.`, loadExample);
+  phoneDrives().then(l => { const x = $("#bPhoneDrvS"); if (!x || !l.length) return; x.hidden = false; x.textContent = `Load ${l.length} drive${l.length === 1 ? "" : "s"} from this device`; x.onclick = () => loadPhoneDrives(); });
   $("#bClear").onclick = () => confirmBox("Start a new project? Save a project file first if you want to keep this one.", () => { S = blank(); ui.sel = null; persist(); renderAll(); });
 }
 async function loadExample() {

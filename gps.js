@@ -51,6 +51,32 @@ function importDrive(raw) {
   persist();
   return { linked, added, tags, flags: d.flags.length, points: d.gps.length, video: d.video };
 }
+/* Drives recorded with the capture page in this same browser or Home Screen app.
+   They live in the capture page's on-device storage, so the rating app can read them directly. */
+function capDB() {
+  return new Promise((ok, no) => { const idb = self["indexed" + "DB"]; if (!idb) return no(); const q = idb.open("rr-capture", 1);
+    q.onupgradeneeded = () => { q.result.createObjectStore("drives", { keyPath: "id" }); q.result.createObjectStore("chunks"); };
+    q.onsuccess = () => ok(q.result); q.onerror = () => no(q.error); });
+}
+async function phoneDrives() {
+  try { const d = await capDB(); return await new Promise(ok => { const q = d.transaction("drives").objectStore("drives").getAll(); q.onsuccess = () => ok((q.result || []).filter(m => m.status === "done")); q.onerror = () => ok([]); }); }
+  catch (e) { return []; }
+}
+function phoneDriveFile(m) {
+  const safe = x => (x || "Drive").replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, ""), dt = new Date(m.started), p2 = n => String(n).padStart(2, "0");
+  const base = `${safe(m.muni)}-${dt.getFullYear()}-${p2(dt.getMonth() + 1)}-${p2(dt.getDate())}-${p2(dt.getHours())}${p2(dt.getMinutes())}`, r = x => Math.round(x * 10) / 10;
+  const common = { type: "road-rater-drive", v: 1, municipality: m.muni, driver: m.driver, started: m.started, duration: r(m.duration || 0), practice: !!m.practice, gps: m.gps || [], flags: m.flags || [], assets: m.assets || [] };
+  if (m.walk) return { ...common, walk: true, video: "", segments: [] };
+  return { ...common, video: `${base}.${m.ext}`, segments: (m.segs || []).map(x => ({ id: x.id || "", code: x.code || "", road: x.road, limits: x.limits || "", start: r(x.start), end: x.end == null ? r(m.duration || x.start) : r(x.end) })) };
+}
+async function loadPhoneDrives() {
+  const list = await phoneDrives();
+  if (!list.length) { toast("No drives saved on this device. Record one on the phone capture page first."); return 0; }
+  const out = list.map(m => importDrive(phoneDriveFile(m)));
+  const L2 = out.reduce((a, r) => a + r.linked, 0), A = out.reduce((a, r) => a + r.added, 0), G = out.reduce((a, r) => a + r.tags, 0), P = out.reduce((a, r) => a + r.points, 0);
+  toast(`${out.length} drive${out.length === 1 ? "" : "s"} loaded from this device: ${L2 + A} street segment${L2 + A === 1 ? "" : "s"}${G ? `, ${G} tags` : ""}${P ? "" : ". No GPS was recorded, so nothing can go on the map"}`, 5000);
+  renderAll(); return out.length;
+}
 async function readDriveFiles(files) {
   const out = [];
   for (const f of files) {
@@ -78,7 +104,7 @@ function rMap() {
   el.innerHTML = `
   <div class="row" style="align-items:flex-end"><div><h2 style="margin-bottom:4px">Road map</h2>
     <p class="lead" style="margin:0">Each segment is drawn from the GPS track recorded with its video, colored by condition rating. Record drives with the <a href="capture.html" target="_blank" rel="noopener">phone capture page</a>, then load the drive files here or with the videos.</p></div>
-    <span class="spacer"></span><button class="btn" id="bDrives">Load drive files</button><input type="file" id="drvIn" accept=".json,application/json" multiple hidden></div>
+    <span class="spacer"></span><button class="btn sec" id="bPhoneDrv" hidden>Load drives from this device</button><button class="btn" id="bDrives">Load drive files</button><input type="file" id="drvIn" accept=".json,application/json" multiple hidden></div>
   <div class="map-wrap">
     <div id="bigMap" class="bigmap" role="region" aria-label="Map of rated road segments"></div>
     <div class="card map-side">
@@ -92,6 +118,7 @@ function rMap() {
     </div>
   </div>`;
   $("#bDrives").onclick = () => $("#drvIn").click();
+  phoneDrives().then(l => { const b = $("#bPhoneDrv"); if (!b || !l.length) return; b.hidden = false; b.textContent = `Load ${l.length} drive${l.length === 1 ? "" : "s"} from this device`; b.onclick = () => loadPhoneDrives().then(() => { if (ui.tab === "map") rMap(); }); });
   $("#drvIn").onchange = async e => { const n = await readDriveFiles(e.target.files); e.target.value = ""; if (!n) toast("No drive files found. They end in .drive.json"); rMap(); };
   if (!window.L) { $("#bigMap").innerHTML = `<div class="empty">The map library didn't load.</div>`; return; }
   if (MAP.map) { MAP.map.remove(); MAP.map = null; }
