@@ -342,7 +342,7 @@ navigator.storage?.persist?.().catch(() => {});
 loadPrefs(); support(); renderDrives();
 
 /* ---------- home screen install and offline ---------- */
-if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("sw.js").catch(() => {});
+// Service worker and update check live in update.js
 (function installCard() {
   const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
   if (standalone || self["local"+"Storage"].getItem("rrInstallX") === "1") return;

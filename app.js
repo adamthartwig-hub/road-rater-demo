@@ -687,4 +687,4 @@ function reportHTML() {
 renderAll();
 
 /* Home screen install and offline use */
-if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("sw.js").catch(() => {});
+// Service worker and update check live in update.js
