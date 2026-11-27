@@ -1,0 +1,21 @@
+{
+  "name": "Road Rater Capture",
+  "short_name": "RR Capture",
+  "description": "Record road video with GPS, mark streets, and tag signs and stormwater inlets. Hartwig Municipal Consulting.",
+  "id": "./capture.html",
+  "start_url": "./capture.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#F5F7F8",
+  "theme_color": "#0A2B50",
+  "icons": [
+    { "src": "icons/cap-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/cap-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/cap-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Walk and tag", "url": "capture.html#walk", "icons": [{ "src": "icons/cap-192.png", "sizes": "192x192" }] },
+    { "name": "Rating app", "url": "./", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }
+  ]
+}

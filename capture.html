@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0A2B50">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Road Rater Capture Demo | Hartwig Municipal Consulting</title>
+<meta name="description" content="Phone capture for the Road Rater demo: record a drive with GPS, or walk and tag signs and stormwater inlets.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Hartwig Municipal Consulting">
+<meta property="og:title" content="Road Rater Capture Demo">
+<meta property="og:description" content="Phone capture for the Road Rater demo: record a drive with GPS, or walk and tag signs and stormwater inlets.">
+<meta property="og:url" content="https://adamthartwig-hub.github.io/road-rater-demo/capture.html">
+<meta property="og:image" content="https://adamthartwig-hub.github.io/road-rater-demo/share.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Hartwig Municipal Consulting logo with the words Road Rater Demo">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://adamthartwig-hub.github.io/road-rater-demo/share.png">
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Lato:wght@400;700;900&display=swap" rel="stylesheet">
+<link rel="icon" href="logo.png">
+<link rel="manifest" crossorigin="use-credentials" href="capture.webmanifest">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="RR Capture">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="apple-touch-icon" sizes="180x180" href="data:image/png;base64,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">
+<link rel="stylesheet" href="capture.css">
+</head>
+<body>
+<!-- Start screen -->
+<section id="scrStart" class="scr on">
+  <header class="cap-top">
+    <img src="logo.png" alt="" width="26" height="29">
+    <div><div class="cap-name">Road Rater Capture</div><div class="cap-sub">Drive, record and log GPS · Hartwig Municipal Consulting</div></div>
+    <a class="cap-link" href="./">Rating app</a>
+  </header>
+  <main class="wrap">
+    <div id="recoverBox"></div>
+    <div class="card install" id="installCard" hidden>
+      <div class="row"><img src="icons/cap-192.png" alt="" width="44" height="44" style="border-radius:10px"><div style="flex:1"><b>Put Road Rater Capture on your home screen</b><div class="small muted">It opens full screen like an app, works with no signal, and keeps your drives on this phone.</div></div></div>
+      <div id="installHow" class="small" style="margin-top:10px"></div>
+      <div class="row" style="margin-top:10px"><button class="btn sm" id="bInstall" hidden>Add to home screen</button><button class="btn sec sm" id="bInstallX">Not now</button></div>
+    </div>
+    <div class="card">
+      <h2>New drive</h2>
+      <label class="f">Municipality<input id="cMun" placeholder="e.g. Sample Borough" autocomplete="off"></label>
+      <label class="f">Driver<input id="cDriver" placeholder="Your name" autocomplete="name"></label>
+      <div class="f"><span>Street list <span class="muted">(optional)</span></span>
+        <div class="row"><button class="btn sec sm" id="bList">Load a project file</button><button class="btn sec sm" id="bPaste">Type or paste streets</button></div>
+        <input type="file" id="listIn" accept=".json,application/json" hidden>
+        <div id="listInfo" class="small muted">No list loaded. You can still name each street as you drive.</div>
+        <textarea id="pasteBox" rows="4" placeholder="One street per line. Add limits after a comma: Maple Ave, Main St to Church St" hidden></textarea>
+      </div>
+      <div class="grid2">
+        <label class="f">Video quality<select id="cQual"><option value="720">Standard 720p (about 19 MB a minute)</option><option value="1080">High 1080p (about 38 MB a minute)</option></select></label>
+        <label class="f">Camera<select id="cCam"><option value="environment">Back camera</option><option value="user">Front or laptop camera</option></select></label>
+      </div>
+      <label class="check"><input type="checkbox" id="cPractice"> Practice mode: simulate GPS so you can test indoors</label>
+      <button class="btn big" id="bOpenCam">Open camera</button>
+      <button class="btn big walkb" id="bWalk">Walk and tag (no video)</button>
+      <p class="small muted" style="margin:8px 0 0">Walk mode is for tagging signs and stormwater inlets on foot. Stand at each one and the phone averages several GPS readings for a tighter position. You can add a photo to each tag.</p>
+      <p class="small muted" id="supportMsg"></p>
+    </div>
+    <div class="card">
+      <h2>Saved drives on this device</h2>
+      <div id="driveList" class="small muted">Loading…</div>
+    </div>
+    <div class="card tips">
+      <h3>Before you drive</h3>
+      <p>Mount the phone on the windshield in landscape, aimed at the road about 30 to 50 feet ahead. Keep this page open and the phone plugged in. If you switch apps or lock the phone, the browser stops recording, so a passenger should tap the street buttons, or set the street list up first and tap only <b>Next street</b> at each intersection.</p>
+      <p>Video and GPS stay on this phone until you save them. Nothing is uploaded.</p>
+    </div>
+  </main>
+</section>
+
+<!-- Drive screen -->
+<section id="scrDrive" class="scr drive">
+  <video id="pv" autoplay muted playsinline></video>
+  <div class="hud">
+    <div class="hud-l"><span class="rec" id="recDot"></span><b id="recTime">Ready</b></div>
+    <div class="hud-c" id="gpsTxt">Waiting for GPS…</div>
+    <div class="hud-r"><b id="spd">–</b> mph</div>
+  </div>
+  <div class="street" id="streetBar"><span class="muted-l">No street started</span></div>
+  <div class="ctrl">
+    <button class="cbtn rec-btn" id="bRec">Start recording</button>
+    <button class="cbtn" id="bStreet" disabled>Start street</button>
+    <button class="cbtn" id="bEnd" disabled>End street</button>
+    <button class="cbtn flag" id="bFlag" disabled>Tag</button>
+    <button class="cbtn stop" id="bStop">Close</button>
+  </div>
+  <div class="toast" id="toast" role="status"></div>
+</section>
+
+<!-- Walk screen -->
+<section id="scrWalk" class="scr walk">
+  <header class="cap-top">
+    <img src="logo.png" alt="" width="26" height="29">
+    <div><div class="cap-name">Walk and tag</div><div class="cap-sub" id="wSub"></div></div>
+    <button class="cap-link" id="bWalkEnd">Finish walk</button>
+  </header>
+  <main class="wrap">
+    <div class="gpsbox" id="wGps"><span class="gdot"></span><div><b id="wGpsTxt">Waiting for GPS…</b><div class="small" id="wGpsHint">Step outside, away from buildings, and give it a few seconds.</div></div></div>
+    <label class="f">Street you're on<input id="wStreet" list="wStreets" placeholder="Street name" autocomplete="off"></label>
+    <datalist id="wStreets"></datalist>
+    <div class="wbtns"><button class="btn wtag sign" data-wtag="sign">Tag a sign</button><button class="btn wtag inlet" data-wtag="inlet">Tag an inlet</button></div>
+    <button class="btn sec" data-wtag="issue" style="width:100%;margin-top:8px">Tag a road issue</button>
+    <div class="card" style="margin-top:16px"><h3 id="wCount">No tags yet</h3><div id="wList" class="small muted">Stand right next to the sign or inlet, then tap the button.</div></div>
+  </main>
+</section>
+<div class="toast wtoast" id="wToast" role="status"></div>
+
+<!-- Street picker -->
+<div class="sheet-bg" id="sheet" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetH">
+    <div class="row"><h3 id="sheetH">Which street?</h3><span class="spacer"></span><button class="btn sec sm" id="bSheetX">Cancel</button></div>
+    <input id="sSearch" placeholder="Search the list" autocomplete="off">
+    <div id="sList" class="slist"></div>
+    <div class="newst">
+      <div class="small muted">Not on the list</div>
+      <div class="row"><input id="sRoad" placeholder="Street name" autocomplete="off"><input id="sLim" placeholder="From and to (optional)" autocomplete="off"></div>
+      <button class="btn" id="bSNew">Start this street</button>
+    </div>
+  </div>
+</div>
+<div class="sheet-bg" id="flagSheet" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="flagH">
+    <div class="row"><h3 id="flagH">Tag this spot</h3><span class="spacer"></span><span class="small muted" id="tagWhen"></span></div>
+    <div class="seg3" id="tagType"><button data-ty="sign">Sign</button><button data-ty="inlet">Stormwater inlet</button><button data-ty="issue">Road issue</button></div>
+    <div class="tlabel">Type</div><div class="chips" id="flagChips"></div>
+    <div id="condWrap"><div class="tlabel">Condition</div><div class="chips" id="condChips"></div>
+    <div class="tlabel">Side of the road</div><div class="chips" id="sideChips"></div></div>
+    <div id="walkExtra" hidden>
+      <div class="avg" id="avgBox"><span class="gdot"></span><span id="avgTxt">Hold still while the GPS settles…</span></div>
+      <div class="row" style="margin-top:8px"><button class="btn sec sm" id="bPhoto">Add photo</button><input type="file" id="photoIn" accept="image/*" capture="environment" hidden><img id="photoPv" alt="Photo for this tag" hidden></div>
+    </div>
+    <input id="flagNote" placeholder="Note (optional)" autocomplete="off">
+    <div class="row"><button class="btn" id="bFlagSave">Save tag</button><button class="btn sec" id="bFlagX">Cancel</button></div>
+  </div>
+</div>
+<script src="config.js"></script>
+<script src="feedback.js"></script>
+<script src="tags.js"></script>
+<script src="capture.js"></script>
+</body>
+</html>
