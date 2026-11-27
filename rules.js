@@ -1,7 +1,6 @@
-// PASER rating rules. Each indicator maps to the rating it points to.
-// Source: Asphalt and Concrete PASER manuals (UW Transportation Information Center),
-// as summarized in the Michigan TAMC PASER cheat sheet.
-const PASER = {
+// Condition rating rules. Each indicator maps to the rating it points to.
+// Rating criteria adapted from published visual pavement rating guidance by the University of Wisconsin-Madison Transportation Information Center and the Michigan Transportation Asset Management Council.
+const RATING_RULES = {
   asphalt: [
     { cat: "Age and overall", items: [
       { id: "a_new", r: 10, t: "New construction or base improvement, less than 1 year old, no defects" },
@@ -102,7 +101,7 @@ const DEFAULT_TREATMENTS = {
 // 2. ISOLATED indicators can pull the rating down at most one point.
 // 3. A 10 is only possible when "new construction" is checked; otherwise the cap is 9.
 function suggestRating(surface, checks) {
-  const groups = PASER[surface];
+  const groups = RATING_RULES[surface];
   if (!groups) return null;
   const all = groups.flatMap(g => g.items);
   const typ = all.filter(i => checks[i.id] === "typical");

@@ -1,7 +1,7 @@
 {
-  "name": "Road Rater: PASER Rating Tool",
+  "name": "Road Rater: Road Condition Rating Tool",
   "short_name": "Road Rater",
-  "description": "Rate roads with PASER from drive video, map them, and build the paving plan. Hartwig Municipal Consulting.",
+  "description": "Rate road condition from drive video, map them, and build the paving plan. Hartwig Municipal Consulting.",
   "id": "./",
   "start_url": "./",
   "scope": "./",

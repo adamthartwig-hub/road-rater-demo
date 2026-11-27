@@ -77,7 +77,7 @@ function rMap() {
   const assets = (S.assets || []).filter(a => a.lat != null);
   el.innerHTML = `
   <div class="row" style="align-items:flex-end"><div><h2 style="margin-bottom:4px">Road map</h2>
-    <p class="lead" style="margin:0">Each segment is drawn from the GPS track recorded with its video, colored by PASER rating. Record drives with the <a href="capture.html" target="_blank" rel="noopener">phone capture page</a>, then load the drive files here or with the videos.</p></div>
+    <p class="lead" style="margin:0">Each segment is drawn from the GPS track recorded with its video, colored by condition rating. Record drives with the <a href="capture.html" target="_blank" rel="noopener">phone capture page</a>, then load the drive files here or with the videos.</p></div>
     <span class="spacer"></span><button class="btn" id="bDrives">Load drive files</button><input type="file" id="drvIn" accept=".json,application/json" multiple hidden></div>
   <div class="map-wrap">
     <div id="bigMap" class="bigmap" role="region" aria-label="Map of rated road segments"></div>

@@ -1,5 +1,5 @@
 const EX = window.RR_EXAMPLE || { file: "example-sample.json", name: "Sample Borough" };
-/* Road Rater: PASER rating tool. All data stays in the browser and in the project file. */
+/* Road Rater: road condition rating tool. All data stays in the browser and in the project file. */
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -56,7 +56,7 @@ async function exportExcel(blankOnly) {
     const src = blankOnly ? Object.assign(blank(), { project: { municipality: "", season: "", rater: "", notes: "" } }) : S;
     const wb = RRX.build(src, X, { blankRows: blankOnly ? 150 : 25 });
     const buf = await wb.xlsx.writeBuffer();
-    const name = blankOnly ? "Road_Condition_Inventory_PASER_Template.xlsx" : `${fileSafe(S.project.municipality)}_Road_Condition_Inventory_PASER.xlsx`;
+    const name = blankOnly ? "Road_Condition_Inventory_Template.xlsx" : `${fileSafe(S.project.municipality)}_Road_Condition_Inventory.xlsx`;
     download(name, new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
     toast(blankOnly ? "Blank template downloaded" : "Excel inventory downloaded");
   } catch (e) { console.error(e); toast("Couldn't build the Excel file"); }
@@ -72,7 +72,7 @@ async function importExcel(file) {
     for (const k of Object.keys(d.scale)) fresh.treatments[k] = { ...fresh.treatments[k], ...Object.fromEntries(Object.entries(d.scale[k]).filter(([, v]) => v)) };
     S = sanitize(fresh); ui.sel = null; persist(); renderAll();
     toast(`${S.segments.length} segments imported from ${file.name}`);
-  } catch (e) { console.error(e); toast(e.message && e.message.startsWith("No sheet") ? "That workbook doesn't have a Street and PASER Rating sheet" : "Couldn't read that Excel file"); }
+  } catch (e) { console.error(e); toast(e.message && e.message.startsWith("No sheet") ? "That workbook doesn't have a Street and Rating sheet" : "Couldn't read that Excel file"); }
 }
 
 /* ---------- header ---------- */
@@ -133,7 +133,7 @@ function rSetup() {
   const p = S.project, el = $("#tab-setup"), tot = S.segments.reduce((a, s) => a + (+s.miles || 0), 0);
   el.innerHTML = `
   <h2>Project setup</h2>
-  <p class="lead">Each project follows the Hartwig road condition inventory format: one row per segment with the street, limits, source video, video time, PASER rating, observed distress and notes. Start from the Excel template, import an inventory you already have, or open the ${esc(EX.name)} example to see a finished survey. Your work is saved to a project file on your computer, so use Save project file often.</p>
+  <p class="lead">Each project follows the Hartwig road condition inventory format: one row per segment with the street, limits, source video, video time, condition rating, observed distress and notes. Start from the Excel template, import an inventory you already have, or open the ${esc(EX.name)} example to see a finished survey. Your work is saved to a project file on your computer, so use Save project file often.</p>
   <div class="grid2">
     <div class="card">
       <h3>Project</h3>
@@ -146,7 +146,7 @@ function rSetup() {
     </div>
     <div class="card">
       <h3>Road inventory</h3>
-      <p class="small muted" style="margin-top:0">The Excel template has the same sheets as the Hartwig road condition inventory: Road Inventory, Summary, Open Questions, Video Checklist and PASER Scale. Fill it in by hand or here, and move between the two at any time.</p>
+      <p class="small muted" style="margin-top:0">The Excel template has the same sheets as the Hartwig road condition inventory: Road Inventory, Summary, Open Questions, Video Checklist and Rating Scale. Fill it in by hand or here, and move between the two at any time.</p>
       <div class="row">
         <button class="btn" id="bImportX">Import Excel inventory</button>
         <button class="btn sec" id="bTemplateX">Download blank Excel template</button>
@@ -178,9 +178,9 @@ function rSetup() {
     </div>
   </div>
   <div class="card" style="margin-top:18px">
-    <h3>PASER scale, treatments and CIP windows</h3>
-    <p class="small muted" style="margin-top:0">This is the PASER Scale sheet of the workbook. Set the CIP windows to match the plan years for this client. Costs are per centerline mile and are placeholders, so replace them with recent local bid prices before showing costs to a client. "After" is the rating a road returns to after treatment, which the budget plan uses.</p>
-    <div class="tablewrap" style="max-height:none"><table class="edit"><thead><tr><th>PASER</th><th>Condition</th><th>Recommended treatment</th><th>CIP priority window</th><th class="num">Cost per mile</th><th class="num">After</th></tr></thead><tbody>
+    <h3>Rating scale, treatments and CIP windows</h3>
+    <p class="small muted" style="margin-top:0">This is the Rating Scale sheet of the workbook. Set the CIP windows to match the plan years for this client. Costs are per centerline mile and are placeholders, so replace them with recent local bid prices before showing costs to a client. "After" is the rating a road returns to after treatment, which the budget plan uses.</p>
+    <div class="tablewrap" style="max-height:none"><table class="edit"><thead><tr><th>Rating</th><th>Condition</th><th>Recommended treatment</th><th>CIP priority window</th><th class="num">Cost per mile</th><th class="num">After</th></tr></thead><tbody>
     ${RATINGS.map(r => { const t = T(r); return `<tr data-r="${r}"><td>${chip(r)}</td><td style="width:120px"><input data-t="cond" value="${esc(t.cond)}"></td><td><input data-t="t" value="${esc(t.t)}"></td><td style="width:180px"><input data-t="window" value="${esc(t.window)}"></td><td style="width:130px"><input data-t="cost" type="number" step="1000" min="0" value="${t.cost}"></td><td style="width:76px"><input data-t="after" type="number" min="1" max="10" value="${t.after}"></td></tr>`; }).join("")}
     </tbody></table></div>
   </div>`;
@@ -246,21 +246,21 @@ function confirmBox(msg, ok) {
 
 /* ---------- rate ---------- */
 function checklistHTML(surface, checks, prefix) {
-  if (surface === "gravel") return `<div class="note">PASER uses a separate 1 to 5 scale for gravel roads, which this version doesn't cover yet. Pick a rating by hand and add notes.</div>`;
-  return PASER[surface].map(g => `<div class="checkgroup"><h4>${g.cat}</h4>${g.items.map(i => {
+  if (surface === "gravel") return `<div class="note">Gravel roads use a separate 1 to 5 scale, which this version doesn't cover yet. Pick a rating by hand and add notes.</div>`;
+  return RATING_RULES[surface].map(g => `<div class="checkgroup"><h4>${g.cat}</h4>${g.items.map(i => {
     const v = checks[i.id] || "";
     return `<div class="ck ${v ? "on-" + v : ""}"><span class="ind" style="background:${RATING_COLORS[i.r]};color:${RATING_TEXT(i.r)}" title="Points to a ${i.r}">${i.r}</span><span>${esc(i.t)}</span>
       <span class="seg3" data-ck="${i.id}" data-p="${prefix}"><button class="${!v ? "on" : ""}" data-v="">No</button><button class="${v === "isolated" ? "on iso" : ""}" data-v="isolated">Isolated</button><button class="${v === "typical" ? "on" : ""}" data-v="typical">Typical</button></span></div>`;
   }).join("")}</div>`).join("");
 }
 function whyHTML(sug, s) {
-  if (!sug) return s.r?.imported && s.r.final ? `<div class="why"><b>Rating imported from the inventory.</b> Mark the checklist to test it against the PASER rules.</div>` : `<div class="why muted">Mark what you see in the video or on site. The suggested rating updates as you go.</div>`;
+  if (!sug) return s.r?.imported && s.r.final ? `<div class="why"><b>Rating imported from the inventory.</b> Mark the checklist to test it against the rating rules.</div>` : `<div class="why muted">Mark what you see in the video or on site. The suggested rating updates as you go.</div>`;
   const g = sug.governing.length ? `<b>Set by:</b><ul>${sug.governing.map(i => `<li>${esc(i.t)} (${i.r})</li>`).join("")}</ul>` : `<b>No typical distress marked</b>, so the starting point is 9.`;
   return `<div class="why">${g}${sug.note ? `<div style="margin-top:6px">${sug.note}</div>` : ""}${sug.structural ? `<div style="margin-top:6px"><span class="tag bad">Structural</span> Rated 4 or below, so the road needs more than surface treatment.</div>` : ""}</div>`;
 }
 function distressFromChecks(surface, checks) {
   if (surface === "gravel") return "";
-  return PASER[surface].flatMap(g => g.items).filter(i => checks[i.id]).sort((a, b) => a.r - b.r).map(i => (checks[i.id] === "isolated" ? "isolated: " : "") + i.t.charAt(0).toLowerCase() + i.t.slice(1)).join("; ").replace(/^./, c => c.toUpperCase());
+  return RATING_RULES[surface].flatMap(g => g.items).filter(i => checks[i.id]).sort((a, b) => a.r - b.r).map(i => (checks[i.id] === "isolated" ? "isolated: " : "") + i.t.charAt(0).toLowerCase() + i.t.slice(1)).join("; ").replace(/^./, c => c.toUpperCase());
 }
 function rRate() {
   const el = $("#tab-rate");
@@ -309,7 +309,7 @@ function rRate() {
         return `<div class="bigrating"><div class="num" style="${v ? `background:${RATING_COLORS[v]};color:${RATING_TEXT(v)}` : ""}">${v || "–"}</div>
         <div><div style="font-weight:900">${sug ? "Suggested rating" : imp ? "Imported rating" : "Not enough marked yet"}</div><div class="small muted">${v ? `${esc(T(v).cond)} · ${esc(T(v).t)}` : ""}</div></div></div>`; })()}
       ${s.surface === "gravel" ? "" : whyHTML(sug, s)}
-      <label class="f">Final PASER rating<select id="finalSel"><option value="">Select</option>${RATINGS.map(r => `<option ${+finalVal === r ? "selected" : ""}>${r}</option>`).join("")}</select></label>
+      <label class="f">Final rating<select id="finalSel"><option value="">Select</option>${RATINGS.map(r => `<option ${+finalVal === r ? "selected" : ""}>${r}</option>`).join("")}</select></label>
       <div class="small muted" id="finalInfo" style="margin:-4px 0 10px">${finalVal ? `${esc(T(+finalVal).cond)} · ${esc(T(+finalVal).window)}` : ""}</div>
       <label class="f" id="reasonWrap" style="${overridden || s.surface === "gravel" ? "" : "display:none"}">${s.surface === "gravel" ? "Basis for the rating" : "Reason for changing the suggested rating (required)"}<textarea id="reason" rows="2">${esc(s.r.reason || "")}</textarea></label>
       <label class="f">Observed distress<textarea id="segDist" rows="2" placeholder="e.g. Alligator cracking, patches, worn surface">${esc(s.distress)}</textarea></label>
@@ -382,7 +382,7 @@ function rResults() {
   <div class="row"><div><h2>Results${S.project.municipality ? ": " + esc(S.project.municipality) : ""}</h2><p class="lead" style="margin-bottom:14px">${list.length} of ${S.segments.length} segments rated${st.miles ? `, ${mi(st.miles)} miles` : ""}. ${m ? "Shares are weighted by length." : "Shares count segments, because not every segment has a length."}</p></div><span class="spacer"></span>
     <button class="btn sec" id="bCSV">Download CSV</button><button class="btn sec" id="bReport">Download report</button><button class="btn" id="bXLSX">Download Excel inventory</button></div>
   <div class="kpis">
-    <div class="card kpi"><div class="l">Average PASER</div><div class="v">${st.avg.toFixed(1)}</div><div class="small muted">${m ? "weighted by miles" : "across rated segments"}</div></div>
+    <div class="card kpi"><div class="l">Average rating</div><div class="v">${st.avg.toFixed(1)}</div><div class="small muted">${m ? "weighted by miles" : "across rated segments"}</div></div>
     <div class="card kpi"><div class="l">Good (8 to 10)</div><div class="v" style="color:var(--good)">${pct(st.good)}%</div><div class="small muted">${unitTxt(st.good, m)}</div></div>
     <div class="card kpi"><div class="l">Poor (1 to 4)</div><div class="v" style="color:var(--poor)">${pct(st.poor)}%</div><div class="small muted">${unitTxt(st.poor, m)}</div></div>
     ${m ? `<div class="card kpi"><div class="l">Cost to fix everything now</div><div class="v">${money(st.need)}</div><div class="small muted">at the Setup prices</div></div>`
@@ -390,7 +390,7 @@ function rResults() {
   </div>
   <div class="grid2">
     <div class="card"><h3>CIP priority windows</h3>
-      <table><thead><tr><th>Window</th><th>PASER</th><th class="num">Segments</th><th class="num">% of rated</th>${st.miles ? `<th class="num">Miles</th>` : ""}</tr></thead><tbody>
+      <table><thead><tr><th>Window</th><th>Rating</th><th class="num">Segments</th><th class="num">% of rated</th>${st.miles ? `<th class="num">Miles</th>` : ""}</tr></thead><tbody>
       ${wins.map(x => `<tr><td><span class="swatch" style="background:${RATING_COLORS[x.lo]}"></span><b>${esc(x.w)}</b></td><td>${x.lo === x.hi ? x.lo : `${x.lo} to ${x.hi}`}</td><td class="num">${x.n}</td><td class="num">${Math.round(x.n / list.length * 100)}%</td>${st.miles ? `<td class="num">${mi(x.miles)}</td>` : ""}</tr>`).join("")}
       ${nr ? `<tr><td><span class="swatch" style="background:#c5ced8"></span><b>Not rated (re-shoot)</b></td><td>N/R</td><td class="num">${nr}</td><td></td>${st.miles ? "<td></td>" : ""}</tr>` : ""}
       </tbody></table>
@@ -404,16 +404,16 @@ function rResults() {
   <div class="card" style="margin-top:18px">
     <div class="row"><h3 style="margin:0">Road inventory</h3><span class="spacer"></span><span class="small muted">Sort</span>
       <select id="sortSel" class="sel">${[["rating", "Worst first"], ["id", "ID"], ["road", "Street"], ...(m ? [["cost", "Highest cost"]] : [])].map(([k, l]) => `<option value="${k}" ${ui.sort === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
-    <div class="tablewrap" style="margin-top:10px"><table><thead><tr><th>ID</th><th>PASER</th><th>Street</th><th>Segment / limits</th><th>Condition</th><th>Observed distress</th><th>Treatment</th><th>CIP window</th>${m ? `<th class="num">Miles</th><th class="num">Est. cost</th>` : ""}<th>Notes</th></tr></thead><tbody>
+    <div class="tablewrap" style="margin-top:10px"><table><thead><tr><th>ID</th><th>Rating</th><th>Street</th><th>Segment / limits</th><th>Condition</th><th>Observed distress</th><th>Treatment</th><th>CIP window</th>${m ? `<th class="num">Miles</th><th class="num">Est. cost</th>` : ""}<th>Notes</th></tr></thead><tbody>
     ${sorted.map(s => `<tr><td class="small nw">${esc(s.code)}</td><td>${chip(s.r.final)}</td><td><b>${esc(s.road)}</b></td><td class="small">${esc(segLimits(s))}</td><td class="small">${esc(T(s.r.final).cond)}</td><td class="small">${esc(s.distress)}</td><td class="small">${esc(T(s.r.final).t)}</td><td class="small">${esc(T(s.r.final).window)}</td>${m ? `<td class="num">${mi(s.miles)}</td><td class="num">${money(T(s.r.final).cost * s.miles)}</td>` : ""}<td class="small">${s.r.reason ? `<span class="tag warn">Changed from ${s.r.suggested}</span> ${esc(s.r.reason)} ` : ""}${esc(s.notes)}</td></tr>`).join("")}
     </tbody></table></div>
   </div>`;
   $("#sortSel").onchange = e => { ui.sort = e.target.value; rResults(); };
   $("#bXLSX").onclick = () => exportExcel(false);
   $("#bCSV").onclick = () => {
-    const rows = [["ID", "Street", "Segment / Limits", "Source Video", "Video Time", "PASER Rating", "Condition", "Observed Distress", "Recommended Treatment", "CIP Priority Window", "Notes", "Length (mi)", "Surface", "Suggested", "Override reason", "Rater", "Date"]];
+    const rows = [["ID", "Street", "Segment / Limits", "Source Video", "Video Time", "Rating", "Condition", "Observed Distress", "Recommended Treatment", "CIP Priority Window", "Notes", "Length (mi)", "Surface", "Suggested", "Override reason", "Rater", "Date"]];
     S.segments.forEach(s => { const f = s.nr ? null : s.r?.final; rows.push([s.code, s.road, segLimits(s), s.video, s.vtime, s.nr ? "N/R" : f ?? "", f ? T(f).cond : "", s.distress, f ? T(f).t : "", f ? T(f).window : "", s.notes, s.miles || "", s.surface, s.r?.suggested ?? "", s.r?.reason ?? "", s.r?.rater ?? "", s.r?.date ?? ""]); });
-    download(`${fileSafe(S.project.municipality)}_PASER_ratings.csv`, toCSV(rows), "text/csv"); toast("CSV downloaded");
+    download(`${fileSafe(S.project.municipality)}_condition_ratings.csv`, toCSV(rows), "text/csv"); toast("CSV downloaded");
   };
   $("#bReport").onclick = () => { download(`${fileSafe(S.project.municipality)}_Road_Condition_Report.html`, reportHTML(), "text/html"); toast("Report downloaded"); };
 }
@@ -447,8 +447,8 @@ function windowsHTML() {
   return windows().filter(x => list.some(s => s.r.final >= x.lo && s.r.final <= x.hi)).map(x => {
     const segs = list.filter(s => s.r.final >= x.lo && s.r.final <= x.hi).sort((a, b) => a.r.final - b.r.final || a.road.localeCompare(b.road));
     const ml = segs.reduce((a, s) => a + (+s.miles || 0), 0);
-    return `<details class="card win" ${x.lo <= 4 ? "open" : ""}><summary><span class="swatch" style="background:${RATING_COLORS[x.lo]}"></span><b>${esc(x.w)}</b><span class="muted small">PASER ${x.lo === x.hi ? x.lo : `${x.lo} to ${x.hi}`} · ${segs.length} segment${segs.length > 1 ? "s" : ""}${ml ? ` · ${mi(ml)} mi` : ""} · ${esc(T(x.lo).t)}</span></summary>
-      <div class="tablewrap" style="margin-top:10px"><table><thead><tr><th>ID</th><th>PASER</th><th>Street</th><th>Segment / limits</th><th>Treatment</th><th>Notes</th></tr></thead><tbody>
+    return `<details class="card win" ${x.lo <= 4 ? "open" : ""}><summary><span class="swatch" style="background:${RATING_COLORS[x.lo]}"></span><b>${esc(x.w)}</b><span class="muted small">Rating ${x.lo === x.hi ? x.lo : `${x.lo} to ${x.hi}`} · ${segs.length} segment${segs.length > 1 ? "s" : ""}${ml ? ` · ${mi(ml)} mi` : ""} · ${esc(T(x.lo).t)}</span></summary>
+      <div class="tablewrap" style="margin-top:10px"><table><thead><tr><th>ID</th><th>Rating</th><th>Street</th><th>Segment / limits</th><th>Treatment</th><th>Notes</th></tr></thead><tbody>
       ${segs.map(s => `<tr><td class="small nw">${esc(s.code)}</td><td>${chip(s.r.final)}</td><td><b>${esc(s.road)}</b></td><td class="small">${esc(segLimits(s))}</td><td class="small">${esc(T(s.r.final).t)}</td><td class="small">${esc(s.notes)}</td></tr>`).join("")}</tbody></table></div></details>`;
   }).join("");
 }
@@ -484,18 +484,18 @@ function rPlan() {
       <tr><td>Poor miles at the end, with this plan</td><td class="num"><b>${mi(plan[plan.length - 1].poor)}</b></td></tr>
       <tr><td>Poor miles at the end, if nothing is done</td><td class="num"><b>${mi(none[none.length - 1].poor)}</b></td></tr>
       </tbody></table>
-      <p class="small muted">"Points lost per year" is a rough assumption, so adjust it to fit local experience. Many agencies see roads drop about one PASER point every two to three years.</p></div>
+      <p class="small muted">"Points lost per year" is a rough assumption, so adjust it to fit local experience. Many agencies see roads drop about one rating point every two to three years.</p></div>
   </div>
   ${plan.map(y => `<div class="card" style="margin-top:18px"><div class="row"><h3 style="margin:0">${y.year}</h3><span class="spacer"></span><span class="small"><b>${money(y.spend)}</b> of ${money(P.budget)}</span></div>
-    ${y.work.length ? `<div class="tablewrap" style="margin-top:10px"><table><thead><tr><th>ID</th><th>PASER</th><th>Street</th><th>Limits</th><th class="num">Miles</th><th>Treatment</th><th class="num">Est. cost</th></tr></thead><tbody>
+    ${y.work.length ? `<div class="tablewrap" style="margin-top:10px"><table><thead><tr><th>ID</th><th>Rating</th><th>Street</th><th>Limits</th><th class="num">Miles</th><th>Treatment</th><th class="num">Est. cost</th></tr></thead><tbody>
     ${y.work.map(w => `<tr><td class="small nw">${esc(w.x.s.code)}</td><td>${chip(w.rating)}</td><td><b>${esc(w.x.s.road)}</b></td><td class="small">${esc(segLimits(w.x.s))}</td><td class="num">${mi(w.x.s.miles)}</td><td class="small">${esc(w.t)}</td><td class="num">${money(w.cost)}</td></tr>`).join("")}</tbody></table></div>` : `<p class="small muted">Nothing fits in this year's budget.</p>`}</div>`).join("")}`;
   }
   el.innerHTML = `<h2>Paving plan</h2>
-  <p class="lead">Every rated segment falls into a CIP priority window based on its PASER rating, the same way the Excel inventory assigns them. Set the windows in Setup to match the client's plan years.</p>
+  <p class="lead">Every rated segment falls into a CIP priority window based on its condition rating, the same way the Excel inventory assigns them. Set the windows in Setup to match the client's plan years.</p>
   <div class="stack">${windowsHTML()}</div>${budget}`;
   $$("[data-p]", el).forEach(i => i.onchange = e => { S.plan[e.target.dataset.p] = +e.target.value; persist(); rPlan(); });
   if ($("#bPlanCSV")) $("#bPlanCSV").onclick = () => {
-    const plan = runPlan(true), rows = [["Year", "ID", "Street", "Segment / Limits", "Miles", "PASER rating at time of work", "Treatment", "Est cost (escalated)", "Category"]];
+    const plan = runPlan(true), rows = [["Year", "ID", "Street", "Segment / Limits", "Miles", "Rating at time of work", "Treatment", "Est cost (escalated)", "Category"]];
     plan.forEach(y => y.work.forEach(w => rows.push([y.year, w.x.s.code, w.x.s.road, segLimits(w.x.s), w.x.s.miles, w.rating, w.t, Math.round(w.cost), "Roads & Streets"])));
     download(`${fileSafe(S.project.municipality)}_paving_plan.csv`, toCSV(rows), "text/csv"); toast("Plan CSV downloaded");
   };
@@ -583,12 +583,12 @@ function finishCheck() {
 /* ---------- rules ---------- */
 function rRules() {
   $("#tab-rules").innerHTML = `<h2>How ratings work</h2>
-  <p class="lead">PASER (Pavement Surface Evaluation and Rating) is a 1 to 10 visual rating system developed by the University of Wisconsin Transportation Information Center. This tool turns the manual's descriptions into a checklist so every segment is scored by the same rules.</p>
+  <p class="lead">Roads are rated on a 1 to 10 visual pavement condition scale, where 10 is new pavement and 1 is failed. This tool turns the published rating descriptions into a checklist so every segment is scored by the same rules.</p>
   <div class="grid2">
     <div class="card"><h3>The rules the tool applies</h3>
       <ol style="margin:0;padding-left:20px">
-        <li style="margin-bottom:8px">Every distress on the checklist points to a PASER rating, taken from the manual's description of that rating.</li>
-        <li style="margin-bottom:8px">The <b>lowest rating among the distresses marked Typical</b> becomes the suggested rating. PASER rates the typical condition of a segment, not its worst spot.</li>
+        <li style="margin-bottom:8px">Every distress on the checklist points to a rating, taken from the published description of that rating.</li>
+        <li style="margin-bottom:8px">The <b>lowest rating among the distresses marked Typical</b> becomes the suggested rating. The scale rates the typical condition of a segment, not its worst spot.</li>
         <li style="margin-bottom:8px">Distresses marked <b>Isolated</b> can lower the rating by <b>one point at most</b>.</li>
         <li style="margin-bottom:8px">A 10 is only possible when "new construction, under one year old" is marked. Otherwise the highest rating is 9.</li>
         <li style="margin-bottom:8px">You can change the suggested rating, but you have to write down why. Those changes show up as flags in Results.</li>
@@ -601,14 +601,14 @@ function rRules() {
         <li style="margin-bottom:8px">Call out each street name and cross street on the audio as you drive. That is how segment breaks get set later.</li>
         <li style="margin-bottom:8px">Keep segments short, and split a street wherever its condition changes.</li>
         <li style="margin-bottom:8px">Check the camera angle before each run. A camera aimed at the hood or roof means a re-shoot.</li>
-        <li>Keep the PASER manual nearby. The photos in it are the reference for borderline calls.</li>
+        <li>Keep a pavement rating photo guide nearby. Its photos are the reference for borderline calls.</li>
       </ul>
-      <p class="small muted">Sources: <a href="https://epd.wisc.edu/tic/wp-content/uploads/sites/3/2019/12/Asphalt-PASER_02_rev13.pdf" target="_blank" rel="noopener">Asphalt PASER Manual</a>, <a href="https://epd.wisc.edu/tic/wp-content/uploads/sites/3/2019/12/Concrete-PASER_02_rep15.pdf" target="_blank" rel="noopener">Concrete PASER Manual</a>, <a href="https://www.michigan.gov/mdot/-/media/Project/Websites/MDOT/About-Us/Commissions/TAMC/Training/PASER/PASER-Cheat-Sheet.pdf" target="_blank" rel="noopener">Michigan TAMC PASER cheat sheet</a>, <a href="https://epg.modot.org/index.php/144.5_Pavement_Maintenance" target="_blank" rel="noopener">MoDOT treatment guidance</a>.</p></div>
+      <p class="small muted">Sources: Rating criteria adapted from published visual pavement rating guidance by the University of Wisconsin-Madison Transportation Information Center and the Michigan Transportation Asset Management Council, and <a href="https://epg.modot.org/index.php/144.5_Pavement_Maintenance" target="_blank" rel="noopener">MoDOT treatment guidance</a>.</p></div>
   </div>
-  <div class="card" style="margin-top:18px"><h3>Scale used in this project</h3><table><thead><tr><th style="width:70px">PASER</th><th>Condition</th><th>Visible distress</th><th>Recommended treatment</th><th>CIP priority window</th></tr></thead><tbody>
+  <div class="card" style="margin-top:18px"><h3>Scale used in this project</h3><table><thead><tr><th style="width:70px">Rating</th><th>Condition</th><th>Visible distress</th><th>Recommended treatment</th><th>CIP priority window</th></tr></thead><tbody>
   ${RATINGS.map(r => `<tr><td>${chip(r)}</td><td>${esc(T(r).cond)}</td><td class="small">${esc(T(r).desc)}</td><td class="small">${esc(T(r).t)}</td><td class="small">${esc(T(r).window)}</td></tr>`).join("")}</tbody></table></div>
   ${["asphalt", "concrete"].map(sf => `<div class="card" style="margin-top:18px"><h3>${sf} checklist and the rating each distress points to</h3><table><thead><tr><th style="width:70px">Points to</th><th>Distress</th><th>Group</th></tr></thead><tbody>
-  ${PASER[sf].flatMap(g => g.items.map(i => ({ ...i, g: g.cat }))).sort((a, b) => b.r - a.r).map(i => `<tr><td>${chip(i.r)}</td><td>${esc(i.t)}</td><td class="small muted">${i.g}</td></tr>`).join("")}</tbody></table></div>`).join("")}`;
+  ${RATING_RULES[sf].flatMap(g => g.items.map(i => ({ ...i, g: g.cat }))).sort((a, b) => b.r - a.r).map(i => `<tr><td>${chip(i.r)}</td><td>${esc(i.t)}</td><td class="small muted">${i.g}</td></tr>`).join("")}</tbody></table></div>`).join("")}`;
 }
 
 /* ---------- report ---------- */
@@ -621,13 +621,13 @@ function reportHTML() {
   return `<!doctype html><html><head><meta charset="utf-8"><title>Road Condition Report: ${esc(S.project.municipality)}</title>
   <style>body{font-family:Lato,Arial,sans-serif;color:#1B2733;max-width:1000px;margin:30px auto;padding:0 24px;font-size:13px}h1{color:#1F3864;margin:0}h2{color:#1F3864;border-bottom:3px solid #4F9091;padding-bottom:4px;margin-top:30px}table{width:100%;border-collapse:collapse}th,td{padding:5px 6px;border-bottom:1px solid #ddd;text-align:left;vertical-align:top}th{background:#1F3864;color:#fff;font-size:11px;text-transform:uppercase}.k{display:inline-block;margin-right:28px}.k b{font-size:24px;color:#1F3864;display:block}.num{text-align:right}@media print{body{margin:0}h2{break-after:avoid}}</style></head><body>
   <div style="color:#4F9091;font-weight:700;font-size:12px;letter-spacing:1px">HARTWIG MUNICIPAL CONSULTING</div>
-  <h1>Road Condition Inventory and PASER Ratings: ${esc(S.project.municipality || "Municipality")}</h1>
+  <h1>Road Condition Inventory and Ratings: ${esc(S.project.municipality || "Municipality")}</h1>
   <p>${esc(S.project.season)}${S.project.rater ? ` · Rated by ${esc(S.project.rater)}` : ""} · ${list.length} segments rated${st.miles ? `, ${mi(st.miles)} miles` : ""}${nr.length ? ` · ${nr.length} to re-shoot` : ""} · Prepared ${today()}</p>
-  <div><span class="k"><b>${st.avg.toFixed(1)}</b>Average PASER</span><span class="k"><b>${pct(st.good)}%</b>Good (8 to 10)</span><span class="k"><b>${pct(st.fair)}%</b>Fair (5 to 7)</span><span class="k"><b>${pct(st.poor)}%</b>Poor (1 to 4)</span>${m ? `<span class="k"><b>${money(st.need)}</b>Cost to fix all now</span>` : ""}</div>
+  <div><span class="k"><b>${st.avg.toFixed(1)}</b>Average rating</span><span class="k"><b>${pct(st.good)}%</b>Good (8 to 10)</span><span class="k"><b>${pct(st.fair)}%</b>Fair (5 to 7)</span><span class="k"><b>${pct(st.poor)}%</b>Poor (1 to 4)</span>${m ? `<span class="k"><b>${money(st.need)}</b>Cost to fix all now</span>` : ""}</div>
   <p style="color:#555">${m ? "Shares are weighted by segment length." : "Shares count segments."}</p>
-  <h2>Summary by CIP priority window</h2><table><tr><th>CIP priority window</th><th>PASER</th><th>Recommended treatment</th><th class="num">Segments</th><th class="num">% of rated</th>${st.miles ? `<th class="num">Miles</th>` : ""}</tr>
+  <h2>Summary by CIP priority window</h2><table><tr><th>CIP priority window</th><th>Rating</th><th>Recommended treatment</th><th class="num">Segments</th><th class="num">% of rated</th>${st.miles ? `<th class="num">Miles</th>` : ""}</tr>
   ${wins.map(x => `<tr><td><b>${esc(x.w)}</b></td><td>${x.lo === x.hi ? x.lo : `${x.lo} to ${x.hi}`}</td><td>${esc(T(x.lo).t)}</td><td class="num">${x.segs.length}</td><td class="num">${Math.round(x.segs.length / list.length * 100)}%</td>${st.miles ? `<td class="num">${mi(x.segs.reduce((a, s) => a + (+s.miles || 0), 0))}</td>` : ""}</tr>`).join("")}</table>
-  <h2>Road inventory, worst to best</h2><table><tr><th>ID</th><th>PASER</th><th>Street</th><th>Segment / limits</th><th>Observed distress</th><th>Treatment</th><th>CIP window</th>${m ? `<th class="num">Est. cost</th>` : ""}<th>Notes</th></tr>
+  <h2>Road inventory, worst to best</h2><table><tr><th>ID</th><th>Rating</th><th>Street</th><th>Segment / limits</th><th>Observed distress</th><th>Treatment</th><th>CIP window</th>${m ? `<th class="num">Est. cost</th>` : ""}<th>Notes</th></tr>
   ${[...list].sort((a, b) => a.r.final - b.r.final).map(s => `<tr><td>${esc(s.code)}</td><td>${c(s.r.final)}</td><td>${esc(s.road)}</td><td>${esc(segLimits(s))}</td><td>${esc(s.distress)}</td><td>${esc(T(s.r.final).t)}</td><td>${esc(T(s.r.final).window)}</td>${m ? `<td class="num">${money(T(s.r.final).cost * s.miles)}</td>` : ""}<td>${esc(s.notes)}</td></tr>`).join("")}
   ${nr.map(s => `<tr><td>${esc(s.code)}</td><td>N/R</td><td>${esc(s.road)}</td><td>${esc(segLimits(s))}</td><td>${esc(s.distress)}</td><td>Re-shoot video</td><td>TBD</td>${m ? "<td></td>" : ""}<td>${esc(s.notes)}</td></tr>`).join("")}</table>
   ${(() => { const ph = S.segments.filter(s => s.photos?.length).sort((a, b) => (a.nr ? 99 : a.r?.final ?? 98) - (b.nr ? 99 : b.r?.final ?? 98)); return ph.length ? `<h2>Photo log</h2><p style="color:#555">Still frames taken from the drive video. Each one is labeled with the video file and time.</p>
@@ -635,7 +635,7 @@ function reportHTML() {
   ${S.questions.length ? `<h2>Items needing clarification</h2><table><tr><th>#</th><th>Topic</th><th>Question / item</th></tr>${S.questions.map((q, i) => `<tr><td>${i + 1}</td><td><b>${esc(q.topic)}</b></td><td>${esc(q.text)}</td></tr>`).join("")}</table>` : ""}
   ${plan ? `<h2>Draft ${plan.length}-year paving plan</h2><p>Annual budget ${money(S.plan.budget)}, ${S.plan.preserveShare}% set aside for preservation, ${S.plan.escalation}% annual cost escalation.</p>
   ${plan.map(y => `<h3>${y.year}: ${money(y.spend)}</h3><table><tr><th>Street</th><th>Limits</th><th class="num">Miles</th><th>Treatment</th><th class="num">Est. cost</th></tr>${y.work.map(w => `<tr><td>${esc(w.x.s.road)}</td><td>${esc(segLimits(w.x.s))}</td><td class="num">${mi(w.x.s.miles)}</td><td>${esc(w.t)}</td><td class="num">${money(w.cost)}</td></tr>`).join("") || `<tr><td colspan="5">No work fits this year's budget.</td></tr>`}</table>`).join("")}` : ""}
-  <h2>Method</h2><p>Roads were rated using the Pavement Surface Evaluation and Rating (PASER) system developed by the University of Wisconsin Transportation Information Center. Ratings are windshield-survey estimates from video footage, not a formal field inspection, and glare, shadows and camera angle can hide distress. Ownership of state and county routes, bridges, culverts and railroad crossings should be confirmed before work is programmed.${m ? " Costs are planning-level estimates per centerline mile and should be confirmed against current bid prices." : ""}</p>
+  <h2>Method</h2><p>Roads were rated on a 1 to 10 visual pavement condition scale. Rating criteria adapted from published visual pavement rating guidance by the University of Wisconsin-Madison Transportation Information Center and the Michigan Transportation Asset Management Council. Ratings are windshield-survey estimates from video footage, not a formal field inspection, and glare, shadows and camera angle can hide distress. Ownership of state and county routes, bridges, culverts and railroad crossings should be confirmed before work is programmed.${m ? " Costs are planning-level estimates per centerline mile and should be confirmed against current bid prices." : ""}</p>
   </body></html>`;
 }
 

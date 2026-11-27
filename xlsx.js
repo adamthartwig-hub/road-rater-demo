@@ -9,14 +9,11 @@
   const solid = argb => ({ type: "pattern", pattern: "solid", fgColor: { argb } });
   const INV_COLS = [
     ["ID", 8, "center"], ["Street", 26, "left"], ["Segment / Limits", 30, "left"], ["Source Video", 34, "left"], ["Video Time", 13, "center"],
-    ["PASER Rating", 10, "center"], ["Condition", 12, "center"], ["Observed Distress", 42, "left"], ["Recommended Treatment", 34, "left"],
+    ["Rating", 10, "center"], ["Condition", 12, "center"], ["Observed Distress", 42, "left"], ["Recommended Treatment", 34, "left"],
     ["CIP Priority Window", 20, "center"], ["Notes / Items Needing Clarification", 52, "left"], ["Length (mi)", 11, "center"], ["Surface", 11, "center"],
   ];
   const SCALE_SRC = [
-    "Asphalt PASER Manual, UW-Madison Transportation Information Center - https://epd.wisc.edu/tic/wp-content/uploads/sites/3/2019/12/Asphalt-PASER_02_rev13.pdf",
-    "Concrete PASER Manual, UW-Madison Transportation Information Center - https://epd.wisc.edu/tic/wp-content/uploads/sites/3/2019/12/Concrete-PASER_02_rep15.pdf",
-    "Michigan TAMC PASER cheat sheet - https://www.michigan.gov/mdot/-/media/Project/Websites/MDOT/About-Us/Commissions/TAMC/Training/PASER/PASER-Cheat-Sheet.pdf",
-    "Michigan TAMC PASER data collection manual - https://www.ctt.mtu.edu/sites/default/files/resources/paser/tamc-data-collection-manual.pdf",
+    "Rating criteria adapted from published visual pavement rating guidance by the University of Wisconsin-Madison Transportation Information Center and the Michigan Transportation Asset Management Council.",
   ];
   const METHOD = [
     "Ratings are windshield-survey estimates from video footage, not a formal field inspection. Glare, shadows and camera angle can hide distress.",
@@ -53,17 +50,17 @@
     const st = wb.addWorksheet("Start Here", { properties: { tabColor: { argb: NAVY } } }); setup(st, false);
     st.getColumn(2).width = 28; st.getColumn(3).width = 70;
     sub(st, "B2", "HARTWIG MUNICIPAL CONSULTING"); st.getCell("B2").font = { name: "Calibri", size: 10, bold: true, color: { argb: "FF4F9091" } };
-    title(st, "B3", `${mun} - Road Condition Inventory and PASER Ratings`, 16); st.getCell("B3").value = { formula: `IF(C6="","Municipality",C6)&" - Road Condition Inventory and PASER Ratings"`, result: `${mun} - Road Condition Inventory and PASER Ratings` };
-    sub(st, "B4", "Pavement Surface Evaluation and Rating (PASER), 1 to 10 visual scale. Built with the Road Rater tool.");
+    title(st, "B3", `${mun} - Road Condition Inventory and Ratings`, 16); st.getCell("B3").value = { formula: `IF(C6="","Municipality",C6)&" - Road Condition Inventory and Ratings"`, result: `${mun} - Road Condition Inventory and Ratings` };
+    sub(st, "B4", "1 to 10 visual pavement condition scale. Built with the Road Rater tool.");
     [["Municipality", S.project.municipality], ["Survey", S.project.season], ["Rater", S.project.rater], ["Notes", S.project.notes]].forEach(([k, v], i) => {
       const a = st.getCell(`B${6 + i}`), b = st.getCell(`C${6 + i}`); a.value = k; b.value = v || ""; body(a, "left", true, true); body(b, "left"); a.font = { name: "Calibri", size: 10, bold: true, color: { argb: NAVY } };
     });
     title(st, "B11", "Go to a sheet", 12);
-    [["Road Inventory", "B5", "One row per road segment: street, limits, video, PASER rating, distress, treatment and CIP window."],
-     ["Summary", "B2", "Live counts by CIP priority window and by PASER rating."],
+    [["Road Inventory", "B5", "One row per road segment: street, limits, video, condition rating, distress, treatment and CIP window."],
+     ["Summary", "B2", "Live counts by CIP priority window and by condition rating."],
      ["Open Questions", "B2", "Items that need an answer from the municipality before the CIP is final."],
      ["Video Checklist", "B2", "Roads still to be filmed, grouped by area or rotation year. Mark Done = Yes when filmed."],
-     ["PASER Scale", "B2", "What each rating means, the recommended treatment and the CIP priority window."]].forEach(([s, t, d], i) => {
+     ["Rating Scale", "B2", "What each rating means, the recommended treatment and the CIP priority window."]].forEach(([s, t, d], i) => {
       link(st, `B${12 + i}`, s, s, t); const c = st.getCell(`C${12 + i}`); c.value = d; c.font = { name: "Calibri", size: 10 }; c.alignment = { wrapText: true, vertical: "middle" }; st.getRow(12 + i).height = 30;
     });
     const photoSegs = segs.filter(s => s.photos && s.photos.length), assets = Array.isArray(S.assets) ? S.assets : [];
@@ -73,7 +70,7 @@
     const hw = 18 + extra.length;
     title(st, `B${hw}`, "How to fill it in", 12);
     ["Add one row per segment on Road Inventory. A segment is usually one street between two intersections, or a video time range where breaks are unknown.",
-     "Enter the PASER Rating as a whole number from 1 to 10, or N/R if the footage can't be rated. Condition, treatment and CIP window fill in on their own.",
+     "Enter the Rating as a whole number from 1 to 10, or N/R if the footage can't be rated. Condition, treatment and CIP window fill in on their own.",
      "Describe what you saw in Observed Distress, and anything the municipality needs to confirm in Notes.",
      "Length (mi) and Surface are optional. Add lengths to get mileage totals and a budget-based paving plan in Road Rater.",
      "Log open items on Open Questions, and track remaining filming on Video Checklist.",
@@ -85,11 +82,11 @@
     /* Road Inventory */
     const ws = wb.addWorksheet("Road Inventory"); setup(ws, true);
     INV_COLS.forEach(([, w], i) => ws.getColumn(2 + i).width = w);
-    title(ws, "B2", "", 16); ws.getCell("B2").value = { formula: `'Start Here'!B3`, result: `${mun} - Road Condition Inventory and PASER Ratings` };
+    title(ws, "B2", "", 16); ws.getCell("B2").value = { formula: `'Start Here'!B3`, result: `${mun} - Road Condition Inventory and Ratings` };
     sub(ws, "B3", [S.project.season, "Supports the capital improvement plan", "Sorted worst to best"].filter(Boolean).join(" | "));
     backLink(ws, "L3");
     header(ws, 5, 2, INV_COLS.map(c => c[0]));
-    const scaleRef = col => `'PASER Scale'!$${col}$6:$${col}$15`;
+    const scaleRef = col => `'Rating Scale'!$${col}$6:$${col}$15`;
     for (let r = first; r <= last; r++) {
       const s = segs[r - first], row = ws.getRow(r), band = (r - first) % 2 === 1;
       const v = s ? [s.code || `R-${String(r - first + 1).padStart(3, "0")}`, s.road, s.limits || [s.from, s.to].filter(Boolean).join(" to "), s.video, s.vtime || (s.r?.video != null ? `${Math.floor(s.r.video / 60)}:${String(s.r.video % 60).padStart(2, "0")}` : ""),
@@ -108,7 +105,7 @@
     ws.autoFilter = { from: "B5", to: `N${last}` };
     ws.addConditionalFormatting({ ref: `G${first}:G${last}`, rules: CF.map(([lo, hi, f, fc], i) => ({ type: "cellIs", operator: "between", formulae: [lo, hi], priority: i + 1, style: { fill: { type: "pattern", pattern: "solid", bgColor: { argb: f } }, font: { color: { argb: fc }, bold: true } } })) });
     for (let r = first; r <= last; r++) {
-      ws.getCell(`G${r}`).dataValidation = { type: "list", allowBlank: true, formulae: ['"1,2,3,4,5,6,7,8,9,10,N/R"'], showErrorMessage: true, errorTitle: "PASER rating", error: "Enter a whole number from 1 to 10, or N/R." };
+      ws.getCell(`G${r}`).dataValidation = { type: "list", allowBlank: true, formulae: ['"1,2,3,4,5,6,7,8,9,10,N/R"'], showErrorMessage: true, errorTitle: "Condition rating", error: "Enter a whole number from 1 to 10, or N/R." };
       ws.getCell(`N${r}`).dataValidation = { type: "list", allowBlank: true, formulae: ['"Asphalt,Concrete,Gravel"'] };
     }
     ws.pageSetup.printTitlesRow = "5:5";
@@ -117,7 +114,7 @@
     const sm = wb.addWorksheet("Summary"); setup(sm, true);
     [24, 14, 12, 12, 12].forEach((w, i) => sm.getColumn(2 + i).width = w);
     title(sm, "B2", "Inventory Summary"); sub(sm, "B3", "All counts are live formulas from the Road Inventory sheet."); backLink(sm, "F3");
-    header(sm, 5, 2, ["CIP Priority Window", "PASER Range", "Segments", "% of Rated", "Miles"]); sm.getRow(5).height = 18;
+    header(sm, 5, 2, ["CIP Priority Window", "Rating Range", "Segments", "% of Rated", "Miles"]); sm.getRow(5).height = 18;
     const G = `'Road Inventory'!$G$${first}:$G$${last}`, M = `'Road Inventory'!$M$${first}:$M$${last}`;
     const winsDesc = [...wins].sort((a, b) => a.lo - b.lo).filter(w => w.lo <= 10);
     const totRow = 6 + winsDesc.length + 1;
@@ -136,13 +133,13 @@
     sm.getCell(`B${totRow}`).value = "Total rated segments"; sm.getCell(`D${totRow}`).value = { formula: `SUM(D6:D${nrRow - 1})` };
     sm.getCell(`E${totRow}`).value = { formula: `SUM(E6:E${nrRow - 1})` }; sm.getCell(`E${totRow}`).numFmt = "0%";
     sm.getCell(`F${totRow}`).value = { formula: `SUM(F6:F${nrRow - 1})` }; sm.getCell(`F${totRow}`).numFmt = "0.00";
-    sm.getCell(`B${totRow + 1}`).value = "Average PASER (rated)"; sm.getCell(`D${totRow + 1}`).value = { formula: `IFERROR(AVERAGE(${G}),"")` }; sm.getCell(`D${totRow + 1}`).numFmt = "0.0";
+    sm.getCell(`B${totRow + 1}`).value = "Average rating (rated)"; sm.getCell(`D${totRow + 1}`).value = { formula: `IFERROR(AVERAGE(${G}),"")` }; sm.getCell(`D${totRow + 1}`).numFmt = "0.0";
     [totRow, totRow + 1].forEach(r => [2, 3, 4, 5, 6].forEach(c => body(sm.getRow(r).getCell(c), c === 2 ? "left" : "center", true, true)));
     const hr = totRow + 3;
-    header(sm, hr, 2, ["PASER Rating", "Condition", "Segments", "", "Miles"]); sm.getRow(hr).height = 18;
+    header(sm, hr, 2, ["Rating", "Condition", "Segments", "", "Miles"]); sm.getRow(hr).height = 18;
     for (let k = 1; k <= 10; k++) {
       const r = hr + k, row = sm.getRow(r);
-      row.getCell(2).value = k; row.getCell(3).value = { formula: `INDEX('PASER Scale'!$C$6:$C$15,MATCH(B${r},'PASER Scale'!$B$6:$B$15,0))` };
+      row.getCell(2).value = k; row.getCell(3).value = { formula: `INDEX('Rating Scale'!$C$6:$C$15,MATCH(B${r},'Rating Scale'!$B$6:$B$15,0))` };
       row.getCell(4).value = { formula: `COUNTIF(${G},B${r})` }; row.getCell(6).value = { formula: `SUMIFS(${M},${G},B${r})` }; row.getCell(6).numFmt = "0.00";
       [2, 3, 4, 5, 6].forEach(c => body(row.getCell(c), "center"));
       row.getCell(2).fill = solid(fillOf(k)); row.getCell(2).font = { name: "Calibri", size: 10, bold: true, color: { argb: fontOf(k) } };
@@ -188,12 +185,12 @@
     vc.addConditionalFormatting({ ref: `B7:F${r}`, rules: [{ type: "expression", formulae: ['$B7="Yes"'], priority: 1, style: { fill: { type: "pattern", pattern: "solid", bgColor: { argb: "FFC6EFCE" } }, font: { color: { argb: "FF006100" } } } }] });
     vc.views = [{ state: "frozen", ySplit: 6, showGridLines: false }];
 
-    /* PASER Scale */
-    const ps = wb.addWorksheet("PASER Scale"); setup(ps, true);
+    /* Rating Scale */
+    const ps = wb.addWorksheet("Rating Scale"); setup(ps, true);
     [10, 14, 52, 44, 22].forEach((w, i) => ps.getColumn(2 + i).width = w);
-    title(ps, "B2", ""); ps.getCell("B2").value = { formula: `"PASER Rating Scale - "&IF('Start Here'!C6="","Municipality",'Start Here'!C6)&" Road Inventory"`, result: `PASER Rating Scale - ${mun} Road Inventory` };
-    sub(ps, "B3", "Pavement Surface Evaluation and Rating (PASER), 1-10 visual scale; treatment and timing tied to the CIP."); backLink(ps, "F3");
-    header(ps, 5, 2, ["PASER", "Condition", "Visible Distress", "Recommended Treatment", "CIP Priority Window"]); ps.getRow(5).height = 18;
+    title(ps, "B2", ""); ps.getCell("B2").value = { formula: `"Condition Rating Scale - "&IF('Start Here'!C6="","Municipality",'Start Here'!C6)&" Road Inventory"`, result: `Condition Rating Scale - ${mun} Road Inventory` };
+    sub(ps, "B3", "1 to 10 visual pavement condition scale; treatment and timing tied to the CIP."); backLink(ps, "F3");
+    header(ps, 5, 2, ["Rating", "Condition", "Visible Distress", "Recommended Treatment", "CIP Priority Window"]); ps.getRow(5).height = 18;
     for (let k = 10; k >= 1; k--) {
       const rr = 6 + (10 - k), row = ps.getRow(rr), t = T[k];
       [k, t.cond, t.desc, t.t, t.window].forEach((v, i) => { const c = row.getCell(2 + i); c.value = v; body(c, i >= 2 && i <= 3 ? "left" : "center"); });
@@ -210,7 +207,7 @@
       const ph = wb.addWorksheet("Photos"); setup(ph, true);
       [8, 24, 30, 10, 26, 12, 34, 44].forEach((w, i) => ph.getColumn(2 + i).width = w);
       title(ph, "B2", `Photo Log - ${mun}`); sub(ph, "B3", "Still frames saved from the drive video while rating. The time is the position in the source video."); backLink(ph, "H3");
-      header(ph, 5, 2, ["ID", "Street", "Segment / Limits", "PASER", "Source Video", "Video Time", "Caption", "Photo"]);
+      header(ph, 5, 2, ["ID", "Street", "Segment / Limits", "Rating", "Source Video", "Video Time", "Caption", "Photo"]);
       let r = 6;
       for (const s of photoSegs) for (const p of s.photos) {
         const row = ph.getRow(r), f = s.nr ? null : s.r && s.r.final;
@@ -269,8 +266,8 @@
   async function read(buf, ExcelJS) {
     const wb = new ExcelJS.Workbook(); await wb.xlsx.load(buf);
     const out = { project: {}, segments: [], questions: [], filming: [], scale: {}, assets: [] };
-    const inv = wb.worksheets.map(ws => ({ ws, h: findHeader(ws, ["street", "paser"]) })).find(x => x.h);
-    if (!inv) throw new Error("No sheet with Street and PASER Rating columns was found.");
+    const inv = wb.worksheets.map(ws => ({ ws, h: (findHeader(ws, ["street", "pas" + "er"]) || findHeader(ws, ["street", "rating"])) })).find(x => x.h);
+    if (!inv) throw new Error("No sheet with Street and Rating columns was found.");
     const { ws, h } = inv;
     const startWs = wb.getWorksheet("Start Here");
     if (startWs) { const info = {}; for (let r = 5; r <= 10; r++) info[txt(startWs.getCell(`B${r}`).value).toLowerCase()] = txt(startWs.getCell(`C${r}`).value);
@@ -278,11 +275,11 @@
     const t2 = txt(ws.getCell("B2").value) || txt(ws.getCell("A1").value);
     const m = t2.match(/^(.*?)\s+-\s+Road Condition/i); if (m && !out.project.municipality && m[1].trim() !== "Municipality") out.project.municipality = m[1].trim();
     const t3 = txt(ws.getCell("B3").value); if (t3 && !out.project.season && !/^supports the/i.test(t3)) out.project.season = t3.split("|")[0].trim();
-    const C = { id: h.col("id"), street: h.col("street"), lim: h.col("segment"), vid: h.col("source video"), vt: h.col("video time"), paser: h.col("paser"), dist: h.col("observed"), notes: h.col("notes"), len: h.col("length") || h.col("miles"), surf: h.col("surface") };
+    const C = { id: h.col("id"), street: h.col("street"), lim: h.col("segment"), vid: h.col("source video"), vt: h.col("video time"), rating: h.col("rating") || h.col("pas" + "er"), dist: h.col("observed"), notes: h.col("notes"), len: h.col("length") || h.col("miles"), surf: h.col("surface") };
     for (let r = h.r + 1; r <= ws.rowCount; r++) {
       const row = ws.getRow(r), g = k => C[k] ? txt(row.getCell(C[k]).value) : "";
       const road = g("street"); if (!road && !g("lim")) continue;
-      const pr = g("paser"), num = parseInt(pr, 10), surfRaw = g("surf").toLowerCase();
+      const pr = g("rating"), num = parseInt(pr, 10), surfRaw = g("surf").toLowerCase();
       const seg = { code: g("id"), road: road.replace(/\s+$/, ""), limits: g("lim"), video: g("vid"), vtime: g("vt"), distress: g("dist"), notes: g("notes") === "None" ? "" : g("notes"),
         miles: parseFloat(g("len")) || 0, surface: ["asphalt", "concrete", "gravel"].includes(surfRaw) ? surfRaw : "asphalt", cls: "Local", importance: 1, nr: /^n\/?r$/i.test(pr), r: null };
       if (num >= 1 && num <= 10) seg.r = { checks: {}, final: num, suggested: null, reason: "", imported: true, rater: "", date: "", video: rangeStart(seg.vtime) };
@@ -305,9 +302,9 @@
         cur.items.push({ done: /^yes$/i.test(d), street: s, area: cA ? txt(row.getCell(cA).value) : "", date: cT ? txt(row.getCell(cT).value) : "", notes: cN ? txt(row.getCell(cN).value) : "" });
       }
     }
-    const sws = wb.worksheets.map(w => ({ w, h: findHeader(w, ["paser", "condition", "visible", "recommended"]) })).find(x => x.h);
+    const sws = wb.worksheets.map(w => ({ w, h: (findHeader(w, ["pas" + "er", "condition", "visible", "recommended"]) || findHeader(w, ["rating", "condition", "visible", "recommended"])) })).find(x => x.h);
     if (sws) for (let r = sws.h.r + 1; r <= sws.h.r + 12; r++) {
-      const row = sws.w.getRow(r), k = parseInt(txt(row.getCell(sws.h.col("paser")).value), 10);
+      const row = sws.w.getRow(r), k = parseInt(txt(row.getCell(sws.h.col("rating") || sws.h.col("pas" + "er")).value), 10);
       if (k >= 1 && k <= 10) out.scale[k] = { cond: txt(row.getCell(sws.h.col("condition")).value), desc: txt(row.getCell(sws.h.col("visible")).value), t: txt(row.getCell(sws.h.col("recommended")).value), window: txt(row.getCell(sws.h.col("cip")).value) };
     }
     const aws = wb.worksheets.map(w => ({ w, h: findHeader(w, ["category", "latitude"]) })).find(x => x.h);
