@@ -152,6 +152,8 @@ kbd{background:#eef1f4;border:1px solid var(--line);border-bottom-width:2px;bord
 .map-wrap{display:grid;grid-template-columns:1fr 290px;gap:16px;margin-top:14px}
 .bigmap{height:calc(100vh - 230px);min-height:460px;border-radius:var(--radius);border:1px solid var(--line);background:#e8edf1}
 .map-side h3{margin-top:0}
+@media(min-width:901px){.map-side{max-height:calc(100vh - 230px);min-height:460px;overflow:auto}}
+#covPanel>h3:first-child{margin-top:16px}.map-side>#covPanel:first-child>h3:first-child{margin-top:0}
 .legend{margin-top:12px;display:grid;gap:6px;font-size:13px}
 .legend .sw{display:inline-block;width:26px;height:7px;border-radius:4px;margin-right:8px;vertical-align:middle;border:1px solid rgba(0,0,0,.12)}
 .legend .sw.dash{background:repeating-linear-gradient(90deg,#7d8a96 0 6px,transparent 6px 11px);border:0}
@@ -181,3 +183,19 @@ table.assets tr.focus td{background:#FFF7E3}
 .leaflet-control-layers{font-family:Lato,system-ui,sans-serif;font-size:13px}
 .notice{margin:0 0 14px}.map-side .notice{margin:0}
 .map-notice{background:rgba(255,255,255,.92);padding:6px 10px;border-radius:4px;font:600 12.5px Lato,system-ui,sans-serif;color:#1B2733;max-width:360px;box-shadow:0 1px 4px rgba(0,0,0,.25)}
+
+/* coverage check */
+.cov-big{font-size:18px;font-weight:900;color:var(--navy);margin:2px 0 4px}
+.legend .sw.covmiss{background:repeating-linear-gradient(90deg,#D7191C 0 8px,transparent 8px 13px);border:0;height:5px}
+.legend .sw.covok{background:#7f97ad;height:3px;border:0}
+.legend .sw.covbnd{background:repeating-linear-gradient(90deg,#0A2B50 0 2px,transparent 2px 6px);height:2px;border:0}
+.cov-tog{display:flex;gap:8px;align-items:center;margin:12px 0 2px;font-weight:700}
+.cov-err{border-left-color:var(--poor);background:#fbeeea}
+.cov-list{max-height:300px;overflow:auto;border:1px solid var(--line);border-radius:6px}
+.cov-st,.cov-pick{display:flex;justify-content:space-between;gap:10px;width:100%;text-align:left;background:#fff;border:0;border-bottom:1px solid #edf0f3;padding:7px 10px;font-size:13px;cursor:pointer}
+.cov-st:hover,.cov-pick:hover{background:var(--soft)}
+.cov-st b{color:#B0181B;font-variant-numeric:tabular-nums}
+.cov-picks{border:1px solid var(--line);border-radius:6px}
+.cov-pick{display:block}
+.spin{display:inline-block;width:12px;height:12px;border:2px solid var(--line);border-top-color:var(--teal);border-radius:50%;animation:spin 1s linear infinite;vertical-align:-2px}
+@keyframes spin{to{transform:rotate(360deg)}}

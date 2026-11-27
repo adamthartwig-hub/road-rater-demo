@@ -104,12 +104,13 @@ function rMap() {
   el.innerHTML = `
   <div class="row" style="align-items:flex-end"><div><h2 style="margin-bottom:4px">Road map</h2>
     <p class="lead" style="margin:0">Each segment is drawn from the GPS track recorded with its video, colored by condition rating. Record drives with the <a href="capture.html" target="_blank" rel="noopener">phone capture page</a>, then load the drive files here or with the videos.</p></div>
-    <span class="spacer"></span><button class="btn sec" id="bPhoneDrv" hidden>Load drives from this device</button><button class="btn" id="bDrives">Load drive files</button><input type="file" id="drvIn" accept=".json,application/json" multiple hidden></div>
+    <span class="spacer"></span><button class="btn sec" id="bPhoneDrv" hidden>Load drives from this device</button><button class="btn" id="bDrives">Load drive files</button><button class="btn teal" id="bCov" title="Find public roads in the municipality that no drive has covered yet">Check coverage</button><input type="file" id="drvIn" accept=".json,application/json" multiple hidden></div>
   <div class="map-wrap">
     <div id="bigMap" class="bigmap" role="region" aria-label="Map of rated road segments"></div>
     <div class="card map-side">
       ${noticeHTML()}
-      <h3${S.project.notice || S.project.credit ? ' style="margin-top:12px"' : ""}>On the map</h3>
+      <div id="covPanel">${covPanelHTML()}</div>
+      <h3 style="margin-top:18px">On the map</h3>
       <div class="small">${withTrack.length} of ${S.segments.length} segments have GPS${drives.length ? ` from ${drives.length} drive${drives.length === 1 ? "" : "s"}` : ""}.${assets.length ? ` ${assets.filter(a => a.type === "sign").length} signs and ${assets.filter(a => a.type === "inlet").length} inlets with GPS.` : ""}${flags.length ? ` ${flags.length} road issue${flags.length === 1 ? "" : "s"}.` : ""}</div>
       <div class="legend">${[[5, "5 Excellent"], [4, "4 Good"], [3, "3 Fair"], [2, "2 Poor"], [1, "1 Failed"]].map(([r, l]) => `<div><span class="sw" style="background:${RATING_COLORS[r]}"></span>${l}</div>`).join("")}<div><span class="sw dash"></span>Not rated yet</div><div><span class="amk sign"></span>Sign</div><div><span class="amk inlet"></span>Stormwater inlet</div><div><span class="amk sign bad"></span>Red ring: needs attention</div><div><span class="sw flagdot"></span>Road issue from the drive</div></div>
       <p class="small muted" style="margin-top:10px">Use the layer box on the map to show or hide segments, signs, inlets and road issues.</p>
@@ -118,6 +119,7 @@ function rMap() {
     </div>
   </div>`;
   $("#bDrives").onclick = () => $("#drvIn").click();
+  $("#bCov").onclick = () => covCheck(false); $("#bCov").disabled = COV.busy; covBindPanel();
   phoneDrives().then(l => { const b = $("#bPhoneDrv"); if (!b || !l.length) return; b.hidden = false; b.textContent = `Load ${l.length} drive${l.length === 1 ? "" : "s"} from this device`; b.onclick = () => loadPhoneDrives().then(() => { if (ui.tab === "map") rMap(); }); });
   $("#drvIn").onchange = async e => { const n = await readDriveFiles(e.target.files); e.target.value = ""; if (!n) toast("No drive files found. They end in .drive.json"); rMap(); };
   if (!window.L) { $("#bigMap").innerHTML = `<div class="empty">The map library didn't load.</div>`; return; }
@@ -126,8 +128,9 @@ function rMap() {
   L.tileLayer(TILE_URL, { maxZoom: 19, attribution: TILE_ATTR }).addTo(m);
   if (S.project.notice) { const nc = L.control({ position: "bottomleft" }); nc.onAdd = () => { const d = L.DomUtil.create("div", "map-notice"); d.textContent = S.project.notice; return d; }; nc.addTo(m); }
   const all = [], segL = L.layerGroup(), signL = L.layerGroup(), inletL = L.layerGroup(), flagL = L.layerGroup();
-  MAP.vis = MAP.vis || { seg: true, sign: true, inlet: true, flag: true };
-  const groups = { seg: segL, sign: signL, inlet: inletL, flag: flagL };
+  MAP.vis = { seg: true, sign: true, inlet: true, flag: true, cov: true, ...(MAP.vis || {}) };
+  const cov = covLayer(m), covL = cov.g;
+  const groups = { seg: segL, sign: signL, inlet: inletL, flag: flagL, cov: covL };
   drives.forEach(d => { if (d.gps.length > 1) L.polyline(d.gps.map(g => [g[1], g[2]]), { color: "#0A2B50", weight: 2, opacity: .35 }).addTo(segL); });
   withTrack.forEach(s => {
     const ll = segTrack(s).map(g => [g[1], g[2]]); all.push(...ll);
@@ -142,9 +145,11 @@ function rMap() {
   flags.forEach(f => { all.push([f.lat, f.lon]); L.circleMarker([f.lat, f.lon], { radius: 7, color: "#fff", weight: 2, fillColor: "#E8A33D", fillOpacity: 1 }).addTo(flagL).bindPopup(`<b>${esc(f.note)}</b><div class="small">${f.road ? esc(f.road) + " · " : ""}${esc(f.video)} at ${fmtClipTime(f.t)}</div>`); });
   if (!all.length) drives.forEach(d => d.gps.forEach(g => all.push([g[1], g[2]])));
   Object.entries(groups).forEach(([k, g]) => { if (MAP.vis[k]) g.addTo(m); });
-  L.control.layers(null, { "Road segments": segL, "Signs": signL, "Stormwater inlets": inletL, "Road issues": flagL }, { collapsed: false, position: "topright" }).addTo(m);
+  L.control.layers(null, { "Road segments": segL, "Signs": signL, "Stormwater inlets": inletL, "Road issues": flagL, ...(cov.res ? { "Coverage": covL } : {}) }, { collapsed: false, position: "topright" }).addTo(m);
+  if (cov.res) m.attributionControl.addAttribution(esc(COV_ATTR));
   m.on("overlayadd overlayremove", e => { const k = Object.keys(groups).find(k => groups[k] === e.layer); if (k) MAP.vis[k] = e.type === "overlayadd"; });
-  if (all.length) m.fitBounds(L.latLngBounds(all).pad(0.08));
+  if (cov.bounds && (MAP.vis.cov || COV.fit)) m.fitBounds(cov.bounds.pad(0.03)); else if (all.length) m.fitBounds(L.latLngBounds(all).pad(0.08));
+  COV.fit = false; COV.hl = null; covMountDraw(m);
   if (MAP.focus && amk[MAP.focus]) { const mk = amk[MAP.focus], a = assets.find(x => x.id === MAP.focus); (a.type === "sign" ? signL : inletL).addTo(m); MAP.vis[a.type] = true; m.setView(mk.getLatLng(), 18); setTimeout(() => mk.openPopup(), 120); }
   MAP.focus = null;
   m.on("popupopen", e => { const b = e.popup.getElement().querySelector("[data-goseg]"); if (b) b.onclick = () => { ui.sel = b.dataset.goseg; go("rate"); };

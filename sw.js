@@ -1,6 +1,6 @@
 /* Road Rater service worker: keeps the app working offline and lets it install to the home screen.
    Bump VERSION on every publish so phones pick up the new files. Regenerate with ./make-sw.sh */
-const VERSION = "rr-20261127165928";
+const VERSION = "rr-20261127172459";
 const SHELL = [
   "./",
   "app.js",
@@ -12,6 +12,7 @@ const SHELL = [
   "capture.js",
   "capture.webmanifest",
   "config.js",
+  "coverage.js",
   "example-winfield.json",
   "feedback.js",
   "gps.js",
@@ -26,12 +27,19 @@ const SHELL = [
   "index.html",
   "logo.png",
   "manifest.webmanifest",
+  "report.js",
   "rules.js",
   "share.png",
   "styles.css",
   "tags.js",
   "update.js",
   "vendor/exceljs.min.js",
+  "vendor/fonts/Lato-Black.ttf",
+  "vendor/fonts/Lato-Bold.ttf",
+  "vendor/fonts/Lato-Regular.ttf",
+  "vendor/jspdf.plugin.autotable.min.js",
+  "vendor/jspdf.umd.min.js",
+  "vendor/jszip.min.js",
   "vendor/leaflet/images/layers-2x.png",
   "vendor/leaflet/images/layers.png",
   "vendor/leaflet/images/marker-icon-2x.png",

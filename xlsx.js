@@ -66,7 +66,8 @@
     });
     const photoSegs = segs.filter(s => s.photos && s.photos.length), assets = Array.isArray(S.assets) ? S.assets : [];
     const extra = [photoSegs.length ? ["Photos", "B2", "Still frames saved from the drive video, with the source file, time and caption."] : null,
-      assets.length ? ["Signs and Inlets", "B2", "Signs and stormwater inlets tagged from the drive, with condition, GPS position and map links."] : null].filter(Boolean);
+      assets.length ? ["Signs and Inlets", "B2", "Signs and stormwater inlets tagged from the drive, with condition, GPS position and map links."] : null,
+      opts.coverage ? ["Coverage", "B2", "How much of the public road network the drives covered, and the streets not driven yet."] : null].filter(Boolean);
     extra.forEach(([s, t, d], i) => { link(st, `B${17 + i}`, s, s, t); const c = st.getCell(`C${17 + i}`); c.value = d; c.font = { name: "Calibri", size: 10 }; c.alignment = { wrapText: true, vertical: "middle" }; st.getRow(17 + i).height = 30; });
     const hw = 18 + extra.length;
     title(st, `B${hw}`, "How to fill it in", 12);
@@ -247,6 +248,21 @@
       });
       as.autoFilter = { from: { row: 8, column: 2 }, to: { row: 8 + sorted.length, column: 15 } };
       as.views = [{ state: "frozen", ySplit: 8, showGridLines: false }];
+    }
+    /* Coverage: drive GPS compared with the public road network from OpenStreetMap */
+    if (opts.coverage) {
+      const cv = opts.coverage, r1 = v => Math.round(v * 10) / 10, cs = wb.addWorksheet("Coverage"); setup(cs, false);
+      [34, 18, 26].forEach((w, i) => cs.getColumn(2 + i).width = w);
+      title(cs, "B2", `Survey Coverage - ${mun}`); sub(cs, "B3", "A road counts as driven where it lies within about 50 ft of a drive GPS point."); backLink(cs, "D3");
+      [["Public road miles", r1(cv.total)], ["Miles driven", r1(cv.driven)], ["Miles not driven", r1(cv.notDriven)], ["Share driven", cv.total ? cv.driven / cv.total : 0],
+       ["State routes", cv.hideState ? `Left out (${r1(cv.stateMiles)} mi). In PA these are usually PennDOT roads.` : "Included"], ["Boundary", cv.place], ["Road data", `${cv.attribution}. Fetched ${String(cv.fetched || "").slice(0, 10)}.`]].forEach(([k, v], i) => {
+        const a = cs.getCell(`B${5 + i}`), b = cs.getCell(`C${5 + i}`); a.value = k; b.value = v; body(a, "left", true, true); body(b, i < 4 ? "center" : "left");
+        a.font = { name: "Calibri", size: 10, bold: true, color: { argb: NAVY } }; if (i < 3) b.numFmt = "0.0"; if (i === 3) b.numFmt = "0%"; if (i > 3) cs.mergeCells(`C${5 + i}:D${5 + i}`);
+      });
+      header(cs, 13, 2, ["Street not driven", "Miles not driven", "Street miles in the municipality"]);
+      cv.missed.forEach((x, k) => { const row = cs.getRow(14 + k); [x.name + (x.state ? " (state route)" : ""), Math.round(x.missed * 100) / 100, Math.round(x.total * 100) / 100].forEach((v, i) => { const c = row.getCell(2 + i); c.value = v; body(c, i ? "center" : "left", k % 2 === 1); if (i) c.numFmt = "0.00"; }); });
+      if (!cv.missed.length) { const c = cs.getCell("B14"); c.value = "Every public road has been driven."; body(c, "left"); }
+      cs.views = [{ state: "frozen", ySplit: 13, showGridLines: false }];
     }
     return wb;
   }

@@ -45,9 +45,9 @@ function migrateScale(d) {
 
 function blank() {
   return {
-    project: { municipality: "", rater: "", season: "", notes: "" },
+    project: { municipality: "", rater: "", season: "", notes: "", county: "", state: "Pennsylvania" },
     scale: SCALE, treatments: JSON.parse(JSON.stringify(DEFAULT_TREATMENTS)),
-    segments: [], questions: [], filming: [], drives: [], assets: [],
+    segments: [], questions: [], filming: [], drives: [], assets: [], coverage: null,
     plan: { budget: 400000, years: 5, escalation: 4, preserveShare: 30, decay: 0.25 },
     checks: [],
   };
@@ -108,15 +108,17 @@ function loadXL() {
   if (window.ExcelJS) return Promise.resolve(window.ExcelJS);
   return xlP ||= new Promise((ok, no) => { const sc = document.createElement("script"); sc.src = "vendor/exceljs.min.js"; sc.onload = () => ok(window.ExcelJS); sc.onerror = () => { xlP = null; no(new Error("Excel library failed to load")); }; document.head.appendChild(sc); });
 }
+async function excelBlob(blankOnly) {
+  const X = await loadXL();
+  const src = blankOnly ? Object.assign(blank(), { project: { municipality: "", season: "", rater: "", notes: "" } }) : S;
+  const wb = RRX.build(src, X, { blankRows: blankOnly ? 150 : 25, coverage: blankOnly ? null : covSummary() });
+  return new Blob([await wb.xlsx.writeBuffer()], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+}
 async function exportExcel(blankOnly) {
   try {
     toast(blankOnly ? "Building the blank template" : "Building the Excel inventory");
-    const X = await loadXL();
-    const src = blankOnly ? Object.assign(blank(), { project: { municipality: "", season: "", rater: "", notes: "" } }) : S;
-    const wb = RRX.build(src, X, { blankRows: blankOnly ? 150 : 25 });
-    const buf = await wb.xlsx.writeBuffer();
     const name = blankOnly ? "Road_Condition_Inventory_Template.xlsx" : `${fileSafe(S.project.municipality)}_Road_Condition_Inventory.xlsx`;
-    download(name, new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
+    download(name, await excelBlob(blankOnly));
     toast(blankOnly ? "Blank template downloaded" : "Excel inventory downloaded");
   } catch (e) { console.error(e); toast("Couldn't build the Excel file"); }
 }
@@ -164,7 +166,7 @@ function sanitize(d) {
   const num = (v, lo, hi) => { v = Number(v); return Number.isFinite(v) && v >= lo && v <= hi ? Math.round(v) : null; };
   const str = v => (v == null ? "" : String(v));
   const tnum = v => { if (v == null || v === "") return null; v = Number(v); return Number.isFinite(v) && v >= 0 ? Math.round(v * 10) / 10 : null; };
-  d.project = { municipality: str(d.project?.municipality), rater: str(d.project?.rater), season: str(d.project?.season), notes: str(d.project?.notes), notice: str(d.project?.notice), credit: str(d.project?.credit) };
+  d.project = { municipality: str(d.project?.municipality), rater: str(d.project?.rater), season: str(d.project?.season), notes: str(d.project?.notes), notice: str(d.project?.notice), credit: str(d.project?.credit), county: str(d.project?.county), state: str(d.project?.state ?? "Pennsylvania") };
   d.segments = (Array.isArray(d.segments) ? d.segments : []).map(s => {
     const notes = [str(s.notes), str(s.r?.notes)].filter(Boolean).join(" ");
     return { id: str(s.id || uid()).replace(/[^a-z0-9]/gi, "") || uid(), code: str(s.code), road: str(s.road), limits: str(s.limits) || [str(s.from), str(s.to)].filter(Boolean).join(" to "),
@@ -185,8 +187,21 @@ function sanitize(d) {
   d.filming = (Array.isArray(d.filming) ? d.filming : []).map(g => ({ name: str(g.name), items: (Array.isArray(g.items) ? g.items : []).map(i => ({ done: !!i.done, street: str(i.street), area: str(i.area), date: str(i.date), notes: str(i.notes) })) }));
   d.drives = (Array.isArray(d.drives) ? d.drives : []).map(sanitizeDrive);
   d.assets = (Array.isArray(d.assets) ? d.assets : []).map(sanitizeAsset);
+  d.coverage = sanitizeCoverage(d.coverage);
   d.checks = (Array.isArray(d.checks) ? d.checks : []).map(c => ({ date: str(c.date), rater: str(c.rater), exact: Number(c.exact) || 0, within: Number(c.within) || 0, results: (c.results || []).map(x => ({ id: str(x.id), road: str(x.road), limits: str(x.limits), first: num(x.first, 1, 5), second: num(x.second, 1, 5) })) }));
   return d;
+}
+// Coverage cache: the boundary and public roads from OpenStreetMap, kept so the check works offline.
+function sanitizeCoverage(c) {
+  if (!c || typeof c !== "object") return null;
+  const n = v => { v = Number(v); return Number.isFinite(v) ? v : null; }, str = v => (v == null ? "" : String(v));
+  const pt = p => Array.isArray(p) && n(p[0]) != null && n(p[1]) != null && Math.abs(p[0]) <= 90 && Math.abs(p[1]) <= 180 ? [n(p[0]), n(p[1])] : null;
+  const ring = r => (Array.isArray(r) ? r.map(pt).filter(Boolean) : []);
+  const boundary = (Array.isArray(c.boundary) ? c.boundary : []).map(poly => (Array.isArray(poly) ? poly.map(ring).filter(r => r.length >= 3) : [])).filter(p => p.length);
+  const roads = (Array.isArray(c.roads) ? c.roads : []).map(w => ({ id: n(w.id) ?? 0, n: str(w.n), r: str(w.r), h: str(w.h), s: str(w.s), p: (Array.isArray(w.p) ? w.p : []).map(pt).filter(Boolean) })).filter(w => w.p.length > 1);
+  if (!boundary.length || !roads.length) return null;
+  return { v: 1, fetched: str(c.fetched), attribution: str(c.attribution) || "Road network \u00a9 OpenStreetMap contributors, ODbL", source: str(c.source),
+    place: { name: str(c.place?.name), display: str(c.place?.display), osm: str(c.place?.osm), kind: str(c.place?.kind) }, boundary, roads, hideState: c.hideState !== false };
 }
 function renderAll() { renderMeta(); ["setup", "rate", "results", "plan", "field", "check", "rules"].forEach(render); if (ui.tab === "map") rMap(); if (ui.tab === "assets") rAssets(); }
 function render(t) { ({ setup: rSetup, rate: rRate, results: rResults, plan: rPlan, map: rMap, assets: rAssets, field: rField, check: rCheck, rules: rRules })[t](); }
@@ -206,6 +221,10 @@ function rSetup() {
       <div class="grid2" style="gap:12px">
         <label class="f">Rater<input id="pRater" value="${esc(p.rater)}" placeholder="Your name"></label>
         <label class="f">Survey<input id="pSeason" value="${esc(p.season)}" placeholder="e.g. Video windshield survey, October 2026"></label>
+      </div>
+      <div class="grid2" style="gap:12px">
+        <label class="f">County <span class="muted">(optional, helps the coverage check find the boundary)</span><input id="pCounty" value="${esc(p.county)}" placeholder="e.g. Butler"></label>
+        <label class="f">State<input id="pState" value="${esc(p.state)}" placeholder="Pennsylvania"></label>
       </div>
       <label class="f">Notes<textarea id="pNotes" rows="2">${esc(p.notes)}</textarea></label>
     </div>
@@ -251,7 +270,7 @@ function rSetup() {
     </tbody></table></div>
   </div>`;
   const bind = (id, k) => $(id).oninput = e => { S.project[k] = e.target.value; persist(); };
-  bind("#pMun", "municipality"); bind("#pRater", "rater"); bind("#pSeason", "season"); bind("#pNotes", "notes");
+  bind("#pMun", "municipality"); bind("#pRater", "rater"); bind("#pSeason", "season"); bind("#pNotes", "notes"); bind("#pCounty", "county"); bind("#pState", "state");
   $$("tr[data-id] [data-k]", el).forEach(i => i.onchange = e => {
     const s = S.segments.find(x => x.id === e.target.closest("tr").dataset.id), k = e.target.dataset.k;
     s[k] = k === "miles" ? Math.max(0, +e.target.value || 0) : k === "importance" ? +e.target.value : e.target.value;
@@ -451,7 +470,7 @@ function rResults() {
   const overrides = list.filter(s => s.r.reason && s.surface !== "gravel"), noCk = list.filter(s => s.surface !== "gravel" && !Object.keys(s.r.checks || {}).length).length;
   el.innerHTML = `
   <div class="row"><div><h2>Results${S.project.municipality ? ": " + esc(S.project.municipality) : ""}</h2><p class="lead" style="margin-bottom:14px">${list.length} of ${S.segments.length} segments rated${st.miles ? `, ${mi(st.miles)} miles` : ""}. ${m ? "Shares are weighted by length." : "Shares count segments, because not every segment has a length."}</p></div><span class="spacer"></span>
-    <button class="btn sec" id="bCSV">Download CSV</button><button class="btn sec" id="bReport">Download report</button><button class="btn" id="bXLSX">Download Excel inventory</button></div>
+    <button class="btn sec" id="bCSV">Download CSV</button><button class="btn sec" id="bReport" title="The full report as a PDF, with a cover page">Download PDF report</button><button class="btn sec sm" id="bReportH" title="The same report as a web page">HTML version</button><button class="btn" id="bXLSX">Download Excel inventory</button><button class="btn teal" id="bPkg" title="One zip with the PDF report, Excel inventory, project file and CSVs, ready to send to the client">Download client package</button></div>
   ${noticeHTML()}
   <div class="kpis">
     <div class="card kpi"><div class="l">Average rating</div><div class="v">${st.avg.toFixed(1)}</div><div class="small muted">${m ? "weighted by miles" : "across rated segments"}</div></div>
@@ -482,12 +501,20 @@ function rResults() {
   </div>`;
   $("#sortSel").onchange = e => { ui.sort = e.target.value; rResults(); };
   $("#bXLSX").onclick = () => exportExcel(false);
-  $("#bCSV").onclick = () => {
-    const rows = [["ID", "Street", "Segment / Limits", "Source Video", "Video Time", "Rating", "Condition", "Observed Distress", "Recommended Treatment", "CIP Priority Window", "Notes", "Length (mi)", "Surface", "Suggested", "Override reason", "Rater", "Date"]];
-    S.segments.forEach(s => { const f = s.nr ? null : s.r?.final; rows.push([s.code, s.road, segLimits(s), s.video, s.vtime, s.nr ? "N/R" : f ?? "", f ? T(f).cond : "", s.distress, f ? T(f).t : "", f ? T(f).window : "", s.notes, s.miles || "", s.surface, s.r?.suggested ?? "", s.r?.reason ?? "", s.r?.rater ?? "", s.r?.date ?? ""]); });
-    download(`${fileSafe(S.project.municipality)}_condition_ratings.csv`, toCSV(rows), "text/csv"); toast("CSV downloaded");
-  };
-  $("#bReport").onclick = () => { download(`${fileSafe(S.project.municipality)}_Road_Condition_Report.html`, reportHTML(), "text/html"); toast("Report downloaded"); };
+  $("#bCSV").onclick = () => { download(`${fileSafe(S.project.municipality)}_condition_ratings.csv`, ratingsCSV(), "text/csv"); toast("CSV downloaded"); };
+  $("#bReport").onclick = downloadReportPDF;
+  $("#bReportH").onclick = () => { download(`${fileSafe(S.project.municipality)}_Road_Condition_Report.html`, reportHTML(), "text/html"); toast("HTML report downloaded"); };
+  $("#bPkg").onclick = downloadPackage;
+}
+function ratingsCSV() {
+  const rows = [["ID", "Street", "Segment / Limits", "Source Video", "Video Time", "Rating", "Condition", "Observed Distress", "Recommended Treatment", "CIP Priority Window", "Notes", "Length (mi)", "Surface", "Suggested", "Override reason", "Rater", "Date"]];
+  S.segments.forEach(s => { const f = s.nr ? null : s.r?.final; rows.push([s.code, s.road, segLimits(s), s.video, s.vtime, s.nr ? "N/R" : f ?? "", f ? T(f).cond : "", s.distress, f ? T(f).t : "", f ? T(f).window : "", s.notes, s.miles || "", s.surface, s.r?.suggested ?? "", s.r?.reason ?? "", s.r?.rater ?? "", s.r?.date ?? ""]); });
+  return toCSV(rows);
+}
+function planCSV() {
+  const plan = runPlan(true), rows = [["Year", "ID", "Street", "Segment / Limits", "Miles", "Rating at time of work", "Treatment", "Est cost (escalated)", "Category"]];
+  plan.forEach(y => y.work.forEach(w => rows.push([y.year, w.x.s.code, w.x.s.road, segLimits(w.x.s), w.x.s.miles, w.rating, w.t, Math.round(w.cost), "Roads & Streets"])));
+  return toCSV(rows);
 }
 function toCSV(rows) { return rows.map(r => r.map(v => { v = String(v ?? ""); if (/^[=+\-@]/.test(v)) v = "'" + v; return /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; }).join(",")).join("\n"); }
 
@@ -566,11 +593,7 @@ function rPlan() {
   <p class="lead">Every rated segment falls into a CIP priority window based on its condition rating, the same way the Excel inventory assigns them. Set the windows in Setup to match the client's plan years.</p>
   <div class="stack">${windowsHTML()}</div>${budget}`;
   $$("[data-p]", el).forEach(i => i.onchange = e => { S.plan[e.target.dataset.p] = +e.target.value; persist(); rPlan(); });
-  if ($("#bPlanCSV")) $("#bPlanCSV").onclick = () => {
-    const plan = runPlan(true), rows = [["Year", "ID", "Street", "Segment / Limits", "Miles", "Rating at time of work", "Treatment", "Est cost (escalated)", "Category"]];
-    plan.forEach(y => y.work.forEach(w => rows.push([y.year, w.x.s.code, w.x.s.road, segLimits(w.x.s), w.x.s.miles, w.rating, w.t, Math.round(w.cost), "Roads & Streets"])));
-    download(`${fileSafe(S.project.municipality)}_paving_plan.csv`, toCSV(rows), "text/csv"); toast("Plan CSV downloaded");
-  };
+  if ($("#bPlanCSV")) $("#bPlanCSV").onclick = () => { download(`${fileSafe(S.project.municipality)}_paving_plan.csv`, planCSV(), "text/csv"); toast("Plan CSV downloaded"); };
 }
 
 /* ---------- field notes: open questions and video checklist ---------- */
@@ -706,6 +729,9 @@ function reportHTML() {
   ${(() => { const ph = S.segments.filter(s => s.photos?.length).sort((a, b) => (a.nr ? 99 : a.r?.final ?? 98) - (b.nr ? 99 : b.r?.final ?? 98)); return ph.length ? `<h2>Photo log</h2><p style="color:#555">Still frames taken from the drive video. Each one is labeled with the video file and time.</p>
   ${ph.map(s => `<div style="break-inside:avoid;margin:14px 0"><b>${esc(s.code)} ${esc(s.road)}</b>, ${esc(segLimits(s))} · ${s.nr ? "N/R" : c(s.r.final)}<div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:6px">${s.photos.map(p => `<figure style="margin:0;width:300px"><img src="${p.data}" style="width:100%;border-radius:4px;display:block"><figcaption style="font-size:11px;color:#555">${esc(p.note || "")}${p.note ? " · " : ""}${esc(p.src)} at ${fmtTime(p.t)}</figcaption></figure>`).join("")}</div></div>`).join("")}` : ""; })()}
   ${S.questions.length ? `<h2>Items needing clarification</h2><table><tr><th>#</th><th>Topic</th><th>Question / item</th></tr>${S.questions.map((q, i) => `<tr><td>${i + 1}</td><td><b>${esc(q.topic)}</b></td><td>${esc(q.text)}</td></tr>`).join("")}</table>` : ""}
+  ${(() => { const cv = covSummary(); return cv ? `<h2>Survey coverage</h2><p><b>${esc(cv.line)}.</b> A road counts as driven where it lies within about 50 ft of a drive GPS point. Public roads come from OpenStreetMap${cv.place ? ` for ${esc(cv.place)}` : ""}${cv.hideState ? `, with state routes left out (${covMi(cv.stateMiles)} mi)` : ""}.</p>
+  ${cv.missed.length ? `<table><tr><th>Street not driven</th><th class="num">Miles not driven</th><th class="num">Street miles in the municipality</th></tr>${cv.missed.map(x => `<tr><td>${esc(x.name)}${x.state ? " (state route)" : ""}</td><td class="num">${mi(x.missed)}</td><td class="num">${mi(x.total)}</td></tr>`).join("")}</table>` : "<p>Every public road in the municipality has been driven.</p>"}
+  <p style="font-size:11px;color:#555">${esc(cv.attribution)}.</p>` : ""; })()}
   ${plan ? `<h2>Draft ${plan.length}-year paving plan</h2><p>Annual budget ${money(S.plan.budget)}, ${S.plan.preserveShare}% set aside for preservation, ${S.plan.escalation}% annual cost escalation.</p>
   ${plan.map(y => `<h3>${y.year}: ${money(y.spend)}</h3><table><tr><th>Street</th><th>Limits</th><th class="num">Miles</th><th>Treatment</th><th class="num">Est. cost</th></tr>${y.work.map(w => `<tr><td>${esc(w.x.s.road)}</td><td>${esc(segLimits(w.x.s))}</td><td class="num">${mi(w.x.s.miles)}</td><td>${esc(w.t)}</td><td class="num">${money(w.cost)}</td></tr>`).join("") || `<tr><td colspan="5">No work fits this year's budget.</td></tr>`}</table>`).join("")}` : ""}
   <h2>Method</h2><p>Roads were rated on a 1 to 5 visual pavement condition scale. Rating criteria adapted from published visual pavement rating guidance by the University of Wisconsin-Madison Transportation Information Center and the Michigan Transportation Asset Management Council. Ratings are windshield-survey estimates from video footage, not a formal field inspection, and glare, shadows and camera angle can hide distress. Ownership of state and county routes, bridges, culverts and railroad crossings should be confirmed before work is programmed.${m ? " Costs are planning-level estimates per centerline mile and should be confirmed against current bid prices." : ""}</p>

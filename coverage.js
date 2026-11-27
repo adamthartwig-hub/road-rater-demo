@@ -1,0 +1,251 @@
+/* Road Rater: coverage check. Gets the municipal boundary (Nominatim) and the public road network
+   (Overpass) from OpenStreetMap, then marks every road within about 15 m (50 ft) of a drive GPS point
+   as driven. The boundary and roads are kept in S.coverage so the check works offline later. */
+const COV = { busy: false, msg: null, matches: [], drawing: false, corner: null, memo: null, focus: null };
+const COV_ATTR = "Road network \u00a9 OpenStreetMap contributors, ODbL";
+const COV_NEAR = 15, COV_PIECE = 50, M_PER_MI = 1609.344;
+const COV_HW = ["residential", "unclassified", "tertiary", "secondary", "primary", "living_street", "service"];
+const OVERPASS = ["https://overpass-api.de/api/interpreter", "https://maps.mail.ru/osm/tools/overpass/api/interpreter", "https://overpass.kumi.systems/api/interpreter"];
+
+/* ---------- geometry ---------- */
+function covProj(lat0) { const kx = Math.cos(lat0 * Math.PI / 180) * 111320, ky = 110540; return (lat, lon, lon0) => [(lon - lon0) * kx, (lat - lat0) * ky]; }
+function llDist(a, b) { const k = Math.PI / 180, dLa = (b[0] - a[0]) * k, dLo = (b[1] - a[1]) * k, h = Math.sin(dLa / 2) ** 2 + Math.cos(a[0] * k) * Math.cos(b[0] * k) * Math.sin(dLo / 2) ** 2; return 2 * 6371000 * Math.asin(Math.sqrt(h)); }
+function inRing(p, ring) { let c = false; for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) { const [y1, x1] = ring[i], [y2, x2] = ring[j]; if ((y1 > p[0]) !== (y2 > p[0]) && p[1] < x1 + (p[0] - y1) * (x2 - x1) / (y2 - y1)) c = !c; } return c; }
+// boundary: list of polygons, each [outer, hole, hole...], rings as [lat, lon]
+function inBoundary(p, bnd) { return bnd.some(poly => inRing(p, poly[0]) && !poly.slice(1).some(h => inRing(p, h))); }
+function bndBox(bnd) { let s = 90, w = 180, n = -90, e = -180; bnd.forEach(poly => poly[0].forEach(([la, lo]) => { s = Math.min(s, la); n = Math.max(n, la); w = Math.min(w, lo); e = Math.max(e, lo); })); return { s, w, n, e }; }
+function geoToBoundary(g) {
+  const r6 = v => Math.round(v * 1e6) / 1e6, ring = r => r.map(([lo, la]) => [r6(la), r6(lo)]);
+  if (!g) return null;
+  if (g.type === "Polygon") return [g.coordinates.map(ring)];
+  if (g.type === "MultiPolygon") return g.coordinates.map(p => p.map(ring));
+  return null;
+}
+// Cut a way into pieces of about 50 m. Each piece keeps its own vertices and three sample points.
+function wayPieces(pts) {
+  const out = []; let len = 0; const cum = [0];
+  for (let i = 1; i < pts.length; i++) { len += llDist(pts[i - 1], pts[i]); cum.push(len); }
+  if (len < 1) return out;
+  const n = Math.max(1, Math.round(len / COV_PIECE)), step = len / n;
+  const at = d => { let i = 1; while (i < cum.length - 1 && cum[i] < d) i++; const f = (d - cum[i - 1]) / ((cum[i] - cum[i - 1]) || 1); return [pts[i - 1][0] + (pts[i][0] - pts[i - 1][0]) * f, pts[i - 1][1] + (pts[i][1] - pts[i - 1][1]) * f]; };
+  for (let k = 0; k < n; k++) {
+    const a = k * step, b = (k + 1) * step, line = [at(a)];
+    for (let i = 1; i < pts.length - 1; i++) if (cum[i] > a && cum[i] < b) line.push(pts[i]);
+    line.push(at(b));
+    out.push({ line, m: step, samples: [at(a + step * .25), at(a + step * .5), at(a + step * .75)] });
+  }
+  return out;
+}
+// Grid index of the drive tracks, in local meters, so each test only looks at nearby track pieces.
+function trackIndex(drives, lat0, lon0) {
+  const P = covProj(lat0), C = 40, grid = new Map(), segs = [];
+  drives.forEach(d => {
+    const g = d.gps || [];
+    for (let i = 0; i < g.length; i++) {
+      const a = P(g[i][1], g[i][2], lon0), b = i + 1 < g.length ? P(g[i + 1][1], g[i + 1][2], lon0) : a;
+      const long = Math.hypot(b[0] - a[0], b[1] - a[1]) > 150; // a GPS jump, not a drive: keep the points only
+      if (long) segs.push([a, a]), segs.push([b, b]); else segs.push([a, b]);
+    }
+  });
+  segs.forEach((s, k) => {
+    const x0 = Math.floor((Math.min(s[0][0], s[1][0]) - COV_NEAR) / C), x1 = Math.floor((Math.max(s[0][0], s[1][0]) + COV_NEAR) / C);
+    const y0 = Math.floor((Math.min(s[0][1], s[1][1]) - COV_NEAR) / C), y1 = Math.floor((Math.max(s[0][1], s[1][1]) + COV_NEAR) / C);
+    for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) { const key = x + "," + y; let l = grid.get(key); if (!l) grid.set(key, l = []); l.push(k); }
+  });
+  const near = p => {
+    const q = P(p[0], p[1], lon0), l = grid.get(Math.floor(q[0] / C) + "," + Math.floor(q[1] / C)); if (!l) return false;
+    for (const k of l) { const [a, b] = segs[k], dx = b[0] - a[0], dy = b[1] - a[1], L2 = dx * dx + dy * dy; let t = L2 ? ((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / L2 : 0; t = Math.max(0, Math.min(1, t)); if (Math.hypot(a[0] + t * dx - q[0], a[1] + t * dy - q[1]) <= COV_NEAR) return true; }
+    return false;
+  };
+  return { near, n: segs.length };
+}
+// In Pennsylvania, numbered state routes (SR, PA, US, I) and numbered primary, secondary and tertiary roads are usually PennDOT's.
+function isStateRoute(w) { const ref = String(w.r || ""); return /(^|;)\s*(SR|PA|US|I)[\s-]*\d/i.test(ref) || (["primary", "secondary", "tertiary"].includes(w.h) && !!ref && !/^\s*T[\s-]*\d+\s*$/i.test(ref)); }
+// Service roads count only when named or tagged as an alley. Unnamed service roads are mostly farm lanes, well pads and lots.
+function covCounts(w) { return w.h !== "service" || !!w.n || w.s === "alley"; }
+function covStreetName(w) { return w.n || (w.r ? w.r : w.h === "service" ? "Unnamed alley" : "Unnamed road"); }
+
+/* ---------- the coverage numbers ---------- */
+function covCompute() {
+  const C = S.coverage; if (!C || !C.roads?.length || !C.boundary?.length) return null;
+  const drives = S.drives || [], key = [C.fetched, C.roads.length, C.hideState, drives.map(d => d.video + ":" + d.gps.length).join("|")].join("#");
+  if (COV.memo && COV.memo.key === key && COV.memo.C === C) return COV.memo.res;
+  const bx = bndBox(C.boundary), lat0 = (bx.s + bx.n) / 2, lon0 = (bx.w + bx.e) / 2, idx = trackIndex(drives, lat0, lon0);
+  const pieces = [], streets = new Map(); let total = 0, driven = 0, stateM = 0, stateDriven = 0;
+  for (const w of C.roads) {
+    if (!covCounts(w)) continue;
+    const st = isStateRoute(w), name = covStreetName(w);
+    for (const p of wayPieces(w.p)) {
+      if (!inBoundary(p.samples[1], C.boundary)) continue;
+      const ok = p.samples.filter(idx.near).length >= 2;
+      if (st) { stateM += p.m; if (ok) stateDriven += p.m; }
+      pieces.push({ line: p.line, ok, st, name, m: p.m, way: w.id });
+      if (st && C.hideState) continue;
+      total += p.m; if (ok) driven += p.m;
+      let g = streets.get(name); if (!g) streets.set(name, g = { name, total: 0, missed: 0, lines: [], state: st });
+      g.total += p.m; if (!ok) { g.missed += p.m; g.lines.push(p.line); }
+    }
+  }
+  const missed = [...streets.values()].filter(g => g.missed >= 40).sort((a, b) => b.missed - a.missed)
+    .map(g => ({ name: g.name, missed: g.missed / M_PER_MI, total: g.total / M_PER_MI, state: g.state, lines: g.lines }));
+  const res = { total: total / M_PER_MI, driven: driven / M_PER_MI, pct: total ? driven / total * 100 : 0, missed, pieces, stateMiles: stateM / M_PER_MI, stateDriven: stateDriven / M_PER_MI,
+    hideState: !!C.hideState, place: C.place, fetched: C.fetched, attribution: C.attribution || COV_ATTR, drivesUsed: drives.filter(d => d.gps.length).length };
+  COV.memo = { key, C, res };
+  return res;
+}
+const covMi = n => (Math.round(n * 10) / 10).toFixed(1);
+function covLine(res) { return `${covMi(res.driven)} of ${covMi(res.total)} miles driven (${Math.round(res.pct)}%)`; }
+// Plain summary for the report, Excel and the package: no geometry.
+function covSummary() {
+  const r = covCompute(); if (!r) return null;
+  return { line: covLine(r), total: r.total, driven: r.driven, pct: r.pct, notDriven: Math.max(0, r.total - r.driven), hideState: r.hideState, stateMiles: r.stateMiles,
+    place: r.place?.display || r.place?.name || "", fetched: r.fetched, attribution: r.attribution, missed: r.missed.map(m => ({ name: m.name, missed: m.missed, total: m.total, state: m.state })) };
+}
+
+/* ---------- fetching ---------- */
+function covPlaceName() { return String(S.project.municipality || "").replace(/\s*\([^)]*\)\s*/g, " ").trim(); }
+function covQuery() {
+  const p = S.project, cty = String(p.county || "").trim(), st = String(p.state || "Pennsylvania").trim() || "Pennsylvania";
+  return [covPlaceName(), cty ? (/county$/i.test(cty) ? cty : cty + " County") : "", st].filter(Boolean).join(", ");
+}
+async function fetchTimeout(url, opts, ms) {
+  const ac = new AbortController(), h = setTimeout(() => ac.abort(), ms);
+  try { return await fetch(url, { ...opts, signal: ac.signal }); } finally { clearTimeout(h); }
+}
+async function nominatimSearch(q) {
+  const url = "https://nominatim.openstreetmap.org/search?" + new URLSearchParams({ q, format: "jsonv2", polygon_geojson: "1", polygon_threshold: "0.00002", countrycodes: "us", limit: "6", "accept-language": "en" });
+  const r = await fetchTimeout(url, { headers: { Accept: "application/json" } }, 20000);
+  if (!r.ok) throw new Error("The boundary lookup answered with an error (" + r.status + ").");
+  const list = await r.json();
+  return (Array.isArray(list) ? list : []).map(x => ({ name: x.name || x.display_name, display: x.display_name, type: x.type, cat: x.category, osm: `${x.osm_type}/${x.osm_id}`, boundary: geoToBoundary(x.geojson) }));
+}
+function nameCore(s) { return String(s || "").toLowerCase().replace(/\b(township|borough|city|town|village|of|the|twp|boro)\b/g, "").replace(/[^a-z]/g, ""); }
+async function overpassRoads(bx) {
+  const hw = COV_HW.join("|");
+  const q = `[out:json][timeout:90];way["highway"~"^(${hw})$"]["access"!~"^(private|no)$"]["service"!~"^(driveway|parking_aisle|parking|drive-through)$"]["area"!="yes"](${bx.s},${bx.w},${bx.n},${bx.e});out tags geom;`;
+  let last = null;
+  for (const url of OVERPASS) {
+    try {
+      const r = await fetchTimeout(url, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: "data=" + encodeURIComponent(q) }, 95000);
+      if (!r.ok) { last = new Error(`${new URL(url).host} answered ${r.status}`); continue; }
+      const d = await r.json();
+      if (!Array.isArray(d.elements)) { last = new Error(`${new URL(url).host} sent no road data`); continue; }
+      return { elements: d.elements, host: new URL(url).host };
+    } catch (e) { last = new Error(`${new URL(url).host} did not answer`); }
+  }
+  throw last || new Error("No road network service answered");
+}
+function compactRoads(elements, bnd) {
+  const r6 = v => Math.round(v * 1e6) / 1e6;
+  return elements.filter(e => e.type === "way" && Array.isArray(e.geometry) && e.geometry.length > 1 && COV_HW.includes(e.tags?.highway))
+    .filter(e => !/^(private|no)$/.test(e.tags.access || "") && !/^(driveway|parking_aisle|parking|drive-through)$/.test(e.tags.service || ""))
+    .map(e => ({ id: e.id, n: String(e.tags.name || ""), r: String(e.tags.ref || ""), h: e.tags.highway, s: String(e.tags.service || ""), p: e.geometry.map(g => [r6(g.lat), r6(g.lon)]) }))
+    .filter(covCounts).filter(w => wayPieces(w.p).some(p => inBoundary(p.samples[1], bnd)));
+}
+async function covLoadRoads(place) {
+  COV.busy = true; COV.msg = { t: "info", text: `Getting the public road network for ${place.name}. This can take up to a minute.` }; covRefreshPanel();
+  try {
+    const { elements, host } = await overpassRoads(bndBox(place.boundary));
+    const roads = compactRoads(elements, place.boundary);
+    if (!roads.length) throw new Error("No public roads were found inside that boundary");
+    S.coverage = { v: 1, fetched: new Date().toISOString(), attribution: COV_ATTR, source: `OpenStreetMap, boundary from Nominatim, roads from ${host}`,
+      place: { name: place.name, display: place.display || place.name, osm: place.osm || "", kind: place.kind || "boundary" }, boundary: place.boundary, roads, hideState: S.coverage?.hideState ?? true };
+    COV.memo = null; MAP.vis = { ...(MAP.vis || {}), cov: true }; COV.fit = true;
+    const inside = (S.drives || []).some(d => d.gps.some(g => inBoundary([g[1], g[2]], place.boundary)));
+    COV.msg = (S.drives || []).some(d => d.gps.length) && !inside
+      ? { t: "err", text: `None of the drive GPS falls inside ${place.display || place.name}. This may be the wrong place. Pick another match or draw a box around the area.`, offer: true }
+      : null;
+    persist(); toast(`Coverage checked: ${roads.length} road pieces from OpenStreetMap`);
+  } catch (e) {
+    console.warn(e);
+    COV.msg = { t: "err", text: `Couldn't get the road network (${e.message}). The road data service may be busy. Try again in a few minutes.`, retry: place, offer: true };
+  } finally { COV.busy = false; }
+  if (ui.tab === "map") rMap();
+}
+async function covCheck(force) {
+  if (S.coverage && !force) { MAP.vis = { ...(MAP.vis || {}), cov: true }; COV.fit = true; COV.msg = null; rMap(); return; }
+  const name = covPlaceName();
+  if (!name) { COV.msg = { t: "err", text: "Enter the municipality name in Setup first, or draw a box on the map.", offer: true }; rMap(); return; }
+  const q = covQuery();
+  COV.busy = true; COV.msg = { t: "info", text: `Looking up the boundary for ${q}.` }; COV.matches = []; covRefreshPanel();
+  let list = [];
+  try { list = await nominatimSearch(q); }
+  catch (e) { console.warn(e); COV.busy = false; COV.msg = { t: "err", text: `Couldn't look up the boundary for ${q}. Check the internet connection, or draw a box around the area on the map.`, offer: true }; rMap(); return; }
+  COV.busy = false;
+  const withPoly = list.filter(x => x.boundary);
+  COV.matches = withPoly.slice(0, 5);
+  if (!withPoly.length) { COV.msg = { t: "err", text: `No boundary was found for ${q}. Check the municipality, county and state in Setup, or draw a box around the area on the map.`, offer: true }; rMap(); return; }
+  const core = nameCore(name), best = withPoly.find(x => x.cat === "boundary" && nameCore(x.name) === core) || withPoly.find(x => nameCore(x.name).includes(core) || core.includes(nameCore(x.name)));
+  if (!best) { COV.msg = { t: "err", text: `The boundary lookup didn't find ${name} by name. Pick the right place from the list below, or draw a box.`, offer: true }; rMap(); return; }
+  await covLoadRoads({ ...best, kind: "boundary" });
+}
+function covUseBox(a, b) {
+  const s = Math.min(a.lat, b.lat), n = Math.max(a.lat, b.lat), w = Math.min(a.lng, b.lng), e = Math.max(a.lng, b.lng), r6 = v => Math.round(v * 1e6) / 1e6;
+  if (llDist([s, w], [n, e]) > 60000) { COV.msg = { t: "err", text: "That box is too big. Draw a box around just the municipality.", offer: true }; COV.drawing = false; COV.corner = null; rMap(); return; }
+  COV.drawing = false; COV.corner = null;
+  covLoadRoads({ name: "Area drawn on the map", display: "Area drawn on the map", kind: "box", boundary: [[[[r6(s), r6(w)], [r6(s), r6(e)], [r6(n), r6(e)], [r6(n), r6(w)], [r6(s), r6(w)]]]] });
+}
+
+/* ---------- map layer and side panel ---------- */
+function covLayer(m) {
+  const res = covCompute(), g = L.layerGroup(); if (!res) return { g, res: null, bounds: null };
+  if (!m.getPane("coverage")) { m.createPane("coverage"); m.getPane("coverage").style.zIndex = 390; }
+  const C = S.coverage, pane = "coverage";
+  C.boundary.forEach(poly => L.polygon(poly, { pane, color: "#0A2B50", weight: 2, dashArray: "2 6", fill: true, fillColor: "#0A2B50", fillOpacity: .03, interactive: false }).addTo(g));
+  // Merge runs of pieces on the same way with the same status, so the map stays light.
+  const runs = []; let cur = null;
+  for (const p of res.pieces) {
+    if (p.st && res.hideState) { cur = null; continue; }
+    if (cur && cur.way === p.way && cur.ok === p.ok) cur.line.push(...p.line.slice(1)); else runs.push(cur = { way: p.way, ok: p.ok, name: p.name, line: p.line.slice() });
+  }
+  runs.filter(r => r.ok).forEach(r => L.polyline(r.line, { pane, color: "#7f97ad", weight: 2.5, opacity: .9 }).addTo(g));
+  runs.filter(r => !r.ok).forEach(r => L.polyline(r.line, { pane, color: "#D7191C", weight: 5, opacity: .95, dashArray: "9 7", lineCap: "butt" }).addTo(g).bindTooltip(`${esc(r.name)}: not driven`, { sticky: true }));
+  const bx = bndBox(C.boundary);
+  return { g, res, bounds: L.latLngBounds([bx.s, bx.w], [bx.n, bx.e]) };
+}
+function covPanelHTML() {
+  const res = covCompute(), C = S.coverage, m = COV.msg;
+  const msg = m ? `<div class="note ${m.t === "err" ? "cov-err" : ""}" role="status" style="margin:8px 0">${esc(m.text)}${COV.busy ? ` <span class="spin" aria-hidden="true"></span>` : ""}
+    ${m.retry ? `<div style="margin-top:6px"><button class="btn sm" id="covRetry">Try again</button></div>` : ""}</div>` : "";
+  const picks = (m?.offer || COV.pick) && COV.matches.length ? `<div class="small" style="margin:6px 0 4px"><b>Matches from the boundary lookup</b></div><div class="cov-picks">${COV.matches.map((x, i) => `<button class="cov-pick" data-pick="${i}">${esc(x.display)}<span class="muted"> · ${esc(x.type)}</span></button>`).join("")}</div>` : "";
+  const draw = m?.offer || COV.pick ? `<div class="row" style="margin-top:8px"><button class="btn sec sm" id="covDraw">${COV.drawing ? "Cancel drawing" : "Draw a box on the map"}</button></div>${COV.drawing ? `<p class="small">${COV.corner ? "Now click the opposite corner." : "Click one corner of the area, then the opposite corner."}</p>` : ""}` : "";
+  if (!res) return `<h3>Coverage</h3><p class="small muted" style="margin:0">Check coverage gets the municipal boundary and public roads from OpenStreetMap and shows which roads no drive has covered yet.</p>${msg}${picks}${draw}`;
+  const notDriven = Math.max(0, res.total - res.driven);
+  return `<h3>Coverage</h3>
+    <div class="cov-big">${covLine(res)}</div>
+    <div class="small muted">${notDriven >= .05 ? `${covMi(notDriven)} miles not driven on ${res.missed.length} street${res.missed.length === 1 ? "" : "s"}.` : "Every public road has been driven."} A road counts as driven within about 50 ft of a drive GPS point.</div>
+    <div class="legend" style="margin-top:8px"><div><span class="sw covmiss"></span>Not driven</div><div><span class="sw covok"></span>Driven</div><div><span class="sw covbnd"></span>Boundary</div></div>
+    <label class="small cov-tog"><input type="checkbox" id="covState" ${res.hideState ? "checked" : ""}> Hide state routes${res.stateMiles >= .05 ? ` (${covMi(res.stateMiles)} mi)` : ""}</label>
+    <div class="small muted">In PA, roads with an SR or PA number, and numbered primary, secondary and tertiary roads, are usually PennDOT's.</div>
+    ${msg}${picks}${draw}
+    ${res.missed.length ? `<div class="small" style="margin:12px 0 4px"><b>Streets not driven</b> <span class="muted">· miles missed</span></div><div class="cov-list">${res.missed.map((x, i) => `<button class="cov-st" data-st="${i}"><span>${esc(x.name)}${x.state ? ' <span class="muted">(state)</span>' : ""}</span><b>${mi(x.missed)}</b></button>`).join("")}</div>` : ""}
+    <div class="small muted" style="margin-top:10px">${esc(C.place?.display || C.place?.name || "")}. Fetched ${new Date(C.fetched).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" })}.</div>
+    <div class="small muted">${esc(C.attribution || COV_ATTR)}</div>
+    <div class="row" style="margin-top:8px"><button class="btn sec sm" id="covRefresh" ${COV.busy ? "disabled" : ""}>Refresh</button><button class="btn sec sm" id="covWrong">Wrong place?</button></div>`;
+}
+function covRefreshPanel() { const p = $("#covPanel"); if (p) { p.innerHTML = covPanelHTML(); covBindPanel(); } const b = $("#bCov"); if (b) b.disabled = COV.busy; }
+function covBindPanel() {
+  const res = covCompute();
+  const st = $("#covState"); if (st) st.onchange = e => { S.coverage.hideState = e.target.checked; COV.memo = null; persist(); rMap(); };
+  const rf = $("#covRefresh"); if (rf) rf.onclick = () => covCheck(true);
+  const rt = $("#covRetry"); if (rt) rt.onclick = () => covLoadRoads(COV.msg.retry);
+  const wr = $("#covWrong"); if (wr) wr.onclick = async () => {
+    COV.pick = true;
+    if (!COV.matches.length && covPlaceName()) { try { COV.matches = (await nominatimSearch(covQuery())).filter(x => x.boundary).slice(0, 5); } catch { COV.msg = { t: "err", text: "Couldn't reach the boundary lookup. You can still draw a box on the map.", offer: true }; } }
+    if (!COV.matches.length && !COV.msg) COV.msg = { t: "err", text: "No other matches. Check the county and state in Setup, or draw a box on the map.", offer: true };
+    covRefreshPanel();
+  };
+  const dr = $("#covDraw"); if (dr) dr.onclick = () => { COV.drawing = !COV.drawing; COV.corner = null; rMap(); };
+  $$("[data-pick]").forEach(b => b.onclick = () => { const x = COV.matches[+b.dataset.pick]; COV.pick = false; covLoadRoads({ ...x, kind: "boundary" }); });
+  $$("[data-st]").forEach(b => b.onclick = () => { const x = res?.missed[+b.dataset.st]; if (!x || !MAP.map) return; MAP.map.fitBounds(L.latLngBounds(x.lines.flat()).pad(0.25), { maxZoom: 17 });
+    if (COV.hl) COV.hl.remove(); COV.hl = L.layerGroup(x.lines.map(l => L.polyline(l, { pane: "coverage", color: "#FFD400", weight: 11, opacity: .55 }))).addTo(MAP.map); });
+}
+function covMountDraw(m) {
+  if (!COV.drawing) return;
+  m.getContainer().style.cursor = "crosshair";
+  m.on("click", e => {
+    if (!COV.corner) { COV.corner = e.latlng; L.circleMarker(e.latlng, { radius: 6, color: "#D7191C" }).addTo(m); covRefreshPanel(); return; }
+    L.rectangle(L.latLngBounds(COV.corner, e.latlng), { color: "#D7191C", weight: 2, fillOpacity: .05 }).addTo(m);
+    covUseBox(COV.corner, e.latlng);
+  });
+}
