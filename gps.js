@@ -82,7 +82,8 @@ function rMap() {
   <div class="map-wrap">
     <div id="bigMap" class="bigmap" role="region" aria-label="Map of rated road segments"></div>
     <div class="card map-side">
-      <h3>On the map</h3>
+      ${noticeHTML()}
+      <h3${S.project.notice || S.project.credit ? ' style="margin-top:12px"' : ""}>On the map</h3>
       <div class="small">${withTrack.length} of ${S.segments.length} segments have GPS${drives.length ? ` from ${drives.length} drive${drives.length === 1 ? "" : "s"}` : ""}.${assets.length ? ` ${assets.filter(a => a.type === "sign").length} signs and ${assets.filter(a => a.type === "inlet").length} inlets with GPS.` : ""}${flags.length ? ` ${flags.length} road issue${flags.length === 1 ? "" : "s"}.` : ""}</div>
       <div class="legend">${[[5, "5 Excellent"], [4, "4 Good"], [3, "3 Fair"], [2, "2 Poor"], [1, "1 Failed"]].map(([r, l]) => `<div><span class="sw" style="background:${RATING_COLORS[r]}"></span>${l}</div>`).join("")}<div><span class="sw dash"></span>Not rated yet</div><div><span class="amk sign"></span>Sign</div><div><span class="amk inlet"></span>Stormwater inlet</div><div><span class="amk sign bad"></span>Red ring: needs attention</div><div><span class="sw flagdot"></span>Road issue from the drive</div></div>
       <p class="small muted" style="margin-top:10px">Use the layer box on the map to show or hide segments, signs, inlets and road issues.</p>
@@ -94,8 +95,9 @@ function rMap() {
   $("#drvIn").onchange = async e => { const n = await readDriveFiles(e.target.files); e.target.value = ""; if (!n) toast("No drive files found. They end in .drive.json"); rMap(); };
   if (!window.L) { $("#bigMap").innerHTML = `<div class="empty">The map library didn't load.</div>`; return; }
   if (MAP.map) { MAP.map.remove(); MAP.map = null; }
-  const m = MAP.map = L.map("bigMap", { scrollWheelZoom: true }).setView([40.9, -77.8], 7);
+  const m = MAP.map = L.map("bigMap", { scrollWheelZoom: true, zoomSnap: 0.25 }).setView([40.9, -77.8], 7);
   L.tileLayer(TILE_URL, { maxZoom: 19, attribution: TILE_ATTR }).addTo(m);
+  if (S.project.notice) { const nc = L.control({ position: "bottomleft" }); nc.onAdd = () => { const d = L.DomUtil.create("div", "map-notice"); d.textContent = S.project.notice; return d; }; nc.addTo(m); }
   const all = [], segL = L.layerGroup(), signL = L.layerGroup(), inletL = L.layerGroup(), flagL = L.layerGroup();
   MAP.vis = MAP.vis || { seg: true, sign: true, inlet: true, flag: true };
   const groups = { seg: segL, sign: signL, inlet: inletL, flag: flagL };

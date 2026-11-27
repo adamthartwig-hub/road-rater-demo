@@ -74,6 +74,8 @@ function segChip(s) { return s.nr ? nrChip() : chip(s.r?.final); }
 function byMiles(list = rated()) { return list.length > 0 && list.every(s => +s.miles > 0); }
 function w(s, m) { return m ? +s.miles : 1; }
 function unitTxt(n, m) { return m ? `${mi(n)} mi` : `${Math.round(n)} segment${Math.round(n) === 1 ? "" : "s"}`; }
+// Optional project notice (e.g. sample data) and data credit, shown on Setup, Results, Map and the report.
+function noticeHTML() { const p = S.project; return p.notice || p.credit ? `<div class="note notice" role="note">${p.notice ? `<b>${esc(p.notice)}</b>` : ""}${p.notice && p.credit ? "<br>" : ""}${p.credit ? `<span class="small">${esc(p.credit)}</span>` : ""}</div>` : ""; }
 function segLimits(s) { return s.limits || [s.from, s.to].filter(Boolean).join(" to ") || "No limits entered"; }
 function T(r) { return S.treatments[r] || DEFAULT_TREATMENTS[r]; }
 
@@ -136,7 +138,7 @@ function sanitize(d) {
   const num = (v, lo, hi) => { v = Number(v); return Number.isFinite(v) && v >= lo && v <= hi ? Math.round(v) : null; };
   const str = v => (v == null ? "" : String(v));
   const tnum = v => { if (v == null || v === "") return null; v = Number(v); return Number.isFinite(v) && v >= 0 ? Math.round(v * 10) / 10 : null; };
-  d.project = { municipality: str(d.project?.municipality), rater: str(d.project?.rater), season: str(d.project?.season), notes: str(d.project?.notes) };
+  d.project = { municipality: str(d.project?.municipality), rater: str(d.project?.rater), season: str(d.project?.season), notes: str(d.project?.notes), notice: str(d.project?.notice), credit: str(d.project?.credit) };
   d.segments = (Array.isArray(d.segments) ? d.segments : []).map(s => {
     const notes = [str(s.notes), str(s.r?.notes)].filter(Boolean).join(" ");
     return { id: str(s.id || uid()).replace(/[^a-z0-9]/gi, "") || uid(), code: str(s.code), road: str(s.road), limits: str(s.limits) || [str(s.from), str(s.to)].filter(Boolean).join(" to "),
@@ -169,6 +171,7 @@ function rSetup() {
   const p = S.project, el = $("#tab-setup"), tot = S.segments.reduce((a, s) => a + (+s.miles || 0), 0);
   el.innerHTML = `
   <h2>Project setup</h2>
+  ${noticeHTML()}
   <p class="lead">Each project follows the Hartwig road condition inventory format: one row per segment with the street, limits, source video, video time, condition rating, observed distress and notes. Start from the Excel template, import an inventory you already have, or open the ${esc(EX.name)} example to see a finished survey. Your work is saved to a project file on your computer, so use Save project file often.</p>
   <div class="grid2">
     <div class="card">
@@ -421,6 +424,7 @@ function rResults() {
   el.innerHTML = `
   <div class="row"><div><h2>Results${S.project.municipality ? ": " + esc(S.project.municipality) : ""}</h2><p class="lead" style="margin-bottom:14px">${list.length} of ${S.segments.length} segments rated${st.miles ? `, ${mi(st.miles)} miles` : ""}. ${m ? "Shares are weighted by length." : "Shares count segments, because not every segment has a length."}</p></div><span class="spacer"></span>
     <button class="btn sec" id="bCSV">Download CSV</button><button class="btn sec" id="bReport">Download report</button><button class="btn" id="bXLSX">Download Excel inventory</button></div>
+  ${noticeHTML()}
   <div class="kpis">
     <div class="card kpi"><div class="l">Average rating</div><div class="v">${st.avg.toFixed(1)}</div><div class="small muted">${m ? "weighted by miles" : "across rated segments"}</div></div>
     <div class="card kpi"><div class="l">Good (4 to 5)</div><div class="v" style="color:var(--good)">${pct(st.good)}%</div><div class="small muted">${unitTxt(st.good, m)}</div></div>
@@ -663,6 +667,7 @@ function reportHTML() {
   <div style="color:#4F9091;font-weight:700;font-size:12px;letter-spacing:1px">HARTWIG MUNICIPAL CONSULTING</div>
   <h1>Road Condition Inventory and Ratings: ${esc(S.project.municipality || "Municipality")}</h1>
   <p>${esc(S.project.season)}${S.project.rater ? ` · Rated by ${esc(S.project.rater)}` : ""} · ${list.length} segments rated${st.miles ? `, ${mi(st.miles)} miles` : ""}${nr.length ? ` · ${nr.length} to re-shoot` : ""} · Prepared ${today()}</p>
+  ${S.project.notice ? `<p style="border-left:4px solid #4F9091;background:#f7f9fa;padding:8px 12px"><b>${esc(S.project.notice)}</b>${S.project.credit ? `<br><span style="font-size:11px">${esc(S.project.credit)}</span>` : ""}</p>` : S.project.credit ? `<p style="font-size:11px">${esc(S.project.credit)}</p>` : ""}
   <div><span class="k"><b>${st.avg.toFixed(1)}</b>Average rating</span><span class="k"><b>${pct(st.good)}%</b>Good (4 to 5)</span><span class="k"><b>${pct(st.fair)}%</b>Fair (3)</span><span class="k"><b>${pct(st.poor)}%</b>Poor (1 to 2)</span>${m ? `<span class="k"><b>${money(st.need)}</b>Cost to fix all now</span>` : ""}</div>
   <p style="color:#555">${m ? "Shares are weighted by segment length." : "Shares count segments."}</p>
   <h2>Summary by CIP priority window</h2><table><tr><th>CIP priority window</th><th>Rating</th><th>Recommended treatment</th><th class="num">Segments</th><th class="num">% of rated</th>${st.miles ? `<th class="num">Miles</th>` : ""}</tr>

@@ -179,3 +179,5 @@ table.assets tr.focus td{background:#FFF7E3}
 .chipb.on{background:var(--navy);color:#fff}
 .small.b{font-weight:700;margin-top:6px}
 .leaflet-control-layers{font-family:Lato,system-ui,sans-serif;font-size:13px}
+.notice{margin:0 0 14px}.map-side .notice{margin:0}
+.map-notice{background:rgba(255,255,255,.92);padding:6px 10px;border-radius:4px;font:600 12.5px Lato,system-ui,sans-serif;color:#1B2733;max-width:360px;box-shadow:0 1px 4px rgba(0,0,0,.25)}
