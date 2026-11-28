@@ -112,7 +112,7 @@ function loadXL() {
 async function excelBlob(blankOnly) {
   const X = await loadXL();
   const src = blankOnly ? Object.assign(blank(), { project: { municipality: "", season: "", rater: "", notes: "" } }) : S;
-  const wb = RRX.build(src, X, { blankRows: blankOnly ? 150 : 25, coverage: blankOnly ? null : covSummary(), change: blankOnly ? null : changeXL(), plan: blankOnly ? null : planXL() });
+  const wb = RRX.build(src, X, { brand: brandOf(S.project), blankRows: blankOnly ? 150 : 25, coverage: blankOnly ? null : covSummary(), change: blankOnly ? null : changeXL(), plan: blankOnly ? null : planXL() });
   return new Blob([await wb.xlsx.writeBuffer()], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
 }
 async function exportExcel(blankOnly) {
@@ -268,7 +268,7 @@ function sanitize(d) {
   const num = (v, lo, hi) => { v = Number(v); return Number.isFinite(v) && v >= lo && v <= hi ? Math.round(v) : null; };
   const str = v => (v == null ? "" : String(v));
   const tnum = v => { if (v == null || v === "") return null; v = Number(v); return Number.isFinite(v) && v >= 0 ? Math.round(v * 10) / 10 : null; };
-  d.project = { municipality: str(d.project?.municipality), rater: str(d.project?.rater), season: str(d.project?.season), notes: str(d.project?.notes), notice: str(d.project?.notice), credit: str(d.project?.credit), county: str(d.project?.county), state: str(d.project?.state ?? "Pennsylvania"), ...(d.project?.pid ? { pid: str(d.project.pid).replace(/[^a-z0-9]/gi, "") } : {}) };
+  d.project = { municipality: str(d.project?.municipality), rater: str(d.project?.rater), season: str(d.project?.season), notes: str(d.project?.notes), notice: str(d.project?.notice), credit: str(d.project?.credit), county: str(d.project?.county), state: str(d.project?.state ?? "Pennsylvania"), brand: /^[a-z]{2,8}$/.test(str(d.project?.brand)) ? str(d.project.brand) : BRAND_DEFAULT, ...(d.project?.pid ? { pid: str(d.project.pid).replace(/[^a-z0-9]/gi, "") } : {}) };
   // drives from the phone capture page on this device that were already brought in
   d.phoneIn = (Array.isArray(d.phoneIn) ? d.phoneIn : []).map(str).filter(Boolean).slice(-500);
   d.segments = (Array.isArray(d.segments) ? d.segments : []).map(s => {
@@ -407,8 +407,9 @@ function rMuni() {
       </div>
       <button type="button" class="btn big" id="bFind">${S.area ? "Find on the map again" : "Find on the map"}</button>
       <div id="areaMsg" aria-live="polite">${areaMsgHTML()}</div>
-      <details class="more-fields" ${p.rater || p.season || p.notes ? "open" : ""}><summary>Optional details for the report</summary>
+      <details class="more-fields" ${p.rater || p.season || p.notes || brandOf(p).id !== BRAND_DEFAULT ? "open" : ""}><summary>Optional details for the report</summary>
         <label class="f">Who is rating (your name or company)<input id="pRater" value="${esc(p.rater)}" placeholder="Your name"></label>
+        ${brandChoices().length > 1 ? `<label class="f">Prepared by <span class="opt">(the company named on the report, Excel and client package)</span><select id="pBrand">${brandChoices().map(b => `<option value="${b.id}" ${brandOf(p).id === b.id ? "selected" : ""}>${esc(b.short)}</option>`).join("")}</select></label>` : ""}
         <label class="f">Survey name<input id="pSeason" value="${esc(p.season)}" placeholder="e.g. Video windshield survey, October 2026"></label>
         <label class="f">Notes<textarea id="pNotes" rows="2">${esc(p.notes)}</textarea></label>
       </details>
@@ -417,6 +418,7 @@ function rMuni() {
   </div>
   ${stepFoot("muni")}`;
   const bind = (id, k) => $(id).oninput = e => { S.project[k] = e.target.value; persist(); if (k === "municipality" || k === "county" || k === "state") areaRefreshMsg(); };
+  { const b = $("#pBrand"); if (b) b.onchange = () => { S.project.brand = b.value; persist(); toast(`Reports will say prepared by ${brandOf().short}`); }; }
   bind("#pMun", "municipality"); bind("#pRater", "rater"); bind("#pSeason", "season"); bind("#pNotes", "notes"); bind("#pCounty", "county"); bind("#pState", "state");
   $("#pMun").onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); areaFind(true); } };
   $("#bFind").onclick = () => areaFind(true);
@@ -1117,17 +1119,18 @@ function rRules() {
 
 /* ---------- report ---------- */
 function reportHTML() {
+  const BR = brandOf(), K = BR.web2;
   const list = rated(), st = stats(list), m = st.m, pct = x => st.tw ? Math.round(x / st.tw * 100) : 0;
   const c = r => `<span style="display:inline-block;min-width:24px;text-align:center;padding:2px 6px;border-radius:4px;color:${RATING_TEXT(r)};font-weight:900;background:${RATING_COLORS[r]}">${r}</span>`;
   const wins = windows().map(x => ({ ...x, segs: list.filter(s => s.r.final >= x.lo && s.r.final <= x.hi) })).filter(x => x.segs.length);
   const nr = S.segments.filter(s => s.nr);
   const plan = m ? runPlan(true) : null;
   return `<!doctype html><html><head><meta charset="utf-8"><title>Road Condition Report: ${esc(S.project.municipality)}</title>
-  <style>body{font-family:Lato,Arial,sans-serif;color:#1B2733;max-width:1000px;margin:30px auto;padding:0 24px;font-size:13px}h1{color:#1F3864;margin:0}h2{color:#1F3864;border-bottom:3px solid #4F9091;padding-bottom:4px;margin-top:30px}table{width:100%;border-collapse:collapse}th,td{padding:5px 6px;border-bottom:1px solid #ddd;text-align:left;vertical-align:top}th{background:#1F3864;color:#fff;font-size:11px;text-transform:uppercase}.k{display:inline-block;margin-right:28px}.k b{font-size:24px;color:#1F3864;display:block}.num{text-align:right}@media print{body{margin:0}h2{break-after:avoid}}</style></head><body>
-  <div style="color:#4F9091;font-weight:700;font-size:12px;letter-spacing:1px">HARTWIG MUNICIPAL CONSULTING</div>
+  <style>body{font-family:Lato,Arial,sans-serif;color:#1B2733;max-width:1000px;margin:30px auto;padding:0 24px;font-size:13px}h1{color:${K.dark};margin:0}h2{color:${K.dark};border-bottom:3px solid ${K.rule};padding-bottom:4px;margin-top:30px}table{width:100%;border-collapse:collapse}th,td{padding:5px 6px;border-bottom:1px solid #ddd;text-align:left;vertical-align:top}th{background:${K.head};color:#fff;font-size:11px;text-transform:uppercase}.k{display:inline-block;margin-right:28px}.k b{font-size:24px;color:${K.dark};display:block}.num{text-align:right}@media print{body{margin:0}h2{break-after:avoid}}</style></head><body>
+  <div style="color:${K.rule};font-weight:700;font-size:12px;letter-spacing:1px">${esc(BR.kicker)}</div>
   <h1>Road Condition Inventory and Ratings: ${esc(S.project.municipality || "Municipality")}</h1>
   <p>${esc(S.project.season)}${S.project.rater ? ` · Rated by ${esc(S.project.rater)}` : ""} · ${list.length} segments rated${st.miles ? `, ${mi(st.miles)} miles` : ""}${nr.length ? ` · ${nr.length} to re-shoot` : ""} · Prepared ${today()}</p>
-  ${S.project.notice ? `<p style="border-left:4px solid #4F9091;background:#f7f9fa;padding:8px 12px"><b>${esc(S.project.notice)}</b>${S.project.credit ? `<br><span style="font-size:11px">${esc(S.project.credit)}</span>` : ""}</p>` : S.project.credit ? `<p style="font-size:11px">${esc(S.project.credit)}</p>` : ""}
+  ${S.project.notice ? `<p style="border-left:4px solid ${K.accent};background:${K.soft};padding:8px 12px"><b>${esc(S.project.notice)}</b>${S.project.credit ? `<br><span style="font-size:11px">${esc(S.project.credit)}</span>` : ""}</p>` : S.project.credit ? `<p style="font-size:11px">${esc(S.project.credit)}</p>` : ""}
   <div><span class="k"><b>${st.avg.toFixed(1)}</b>Average rating</span><span class="k"><b>${pct(st.good)}%</b>Good (4 to 5)</span><span class="k"><b>${pct(st.fair)}%</b>Fair (3)</span><span class="k"><b>${pct(st.poor)}%</b>Poor (1 to 2)</span>${m ? `<span class="k"><b>${money(st.need)}</b>Cost to fix all now</span>` : ""}</div>
   <p style="color:#555">${m ? "Shares are weighted by segment length." : "Shares count segments."}</p>
   <h2>Summary by CIP priority window</h2><table><tr><th>CIP priority window</th><th>Rating</th><th>Recommended treatment</th><th class="num">Segments</th><th class="num">% of rated</th>${st.miles ? `<th class="num">Miles</th>` : ""}</tr>

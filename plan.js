@@ -497,7 +497,7 @@ async function planPDF(title) {
   doc.addFileToVFS("Lato-Black.ttf", L2.black); doc.addFont("Lato-Black.ttf", "Lato", "black");
   doc.setProperties({ title: pt(title), author: HMC.name, creator: "Road Rater" });
   const font = (style, size, color) => { doc.setFont("Lato", style); doc.setFontSize(size); doc.setTextColor(...(color || INK)); };
-  return { doc, font, logo: L2.logo, W: doc.internal.pageSize.getWidth(), H: doc.internal.pageSize.getHeight(), MX: 44 };
+  return { doc, font, logo: L2.mark, brand: L2.brand, W: doc.internal.pageSize.getWidth(), H: doc.internal.pageSize.getHeight(), MX: 44 };
 }
 // A plain vector map: boundary, every road in light gray, the day's streets in color with their order numbers.
 function planMapPNG(dayN, wPx, hPx) {
@@ -532,7 +532,7 @@ async function planSheetsBlob() {
       head: [["", "#", "Street", "From and to", "Route", "Miles", "Video time"]],
       body: d.order.map((id, i) => { const x = R.segs.find(z => z.id === id); return ["", String(i + 1), pt(x.road), pt(x.limits), pt(x.ref || (planIsAdded(x) ? "Added" : "")), mi(x.miles), ""]; }),
       styles: { font: "Lato", fontSize: 8.6, textColor: INK, cellPadding: 3.2, lineColor: LINE, lineWidth: { bottom: .5 }, valign: "middle" },
-      headStyles: { font: "Lato", fontStyle: "bold", fillColor: NAVY, textColor: 255, fontSize: 8 },
+      headStyles: { font: "Lato", fontStyle: "bold", fillColor: HEAD, textColor: 255, fontSize: 8 },
       columnStyles: { 0: { cellWidth: 18 }, 1: { cellWidth: 20, halign: "right" }, 2: { cellWidth: 130, fontStyle: "bold" }, 4: { cellWidth: 46 }, 5: { cellWidth: 36, halign: "right" }, 6: { cellWidth: 58 } },
       didDrawCell: c => { if (c.section === "body" && c.column.index === 0) { doc.setDrawColor(...INK); doc.setLineWidth(.8); doc.rect(c.cell.x + 4, c.cell.y + c.cell.height / 2 - 5, 10, 10); } } });
   });
@@ -545,9 +545,9 @@ async function planSheetsBlob() {
 async function planSheetsPDF() { try { toast("Building the day sheets"); download(`${fileSafe(S.project.municipality)}_drive_day_sheets.pdf`, await planSheetsBlob()); toast("Day sheets downloaded"); } catch (e) { console.error(e); toast("Couldn't build the day sheets"); } }
 async function planProjectBlob() {
   const N = planNumbers(), D = N.D, P = S.project, muni = P.municipality || "Municipality";
-  const { doc, font, W, H, MX, logo } = await planPDF(`Road condition survey plan: ${muni}`);
-  doc.setFillColor(...NAVY); doc.rect(0, 0, W, 8, "F"); doc.setFillColor(...TEAL); doc.rect(0, 8, W, 2.5, "F");
-  doc.addImage(logo, "PNG", MX, 26, 32, 36); font("bold", 8.5, TEAL); doc.setCharSpace(1.2); doc.text("HARTWIG MUNICIPAL CONSULTING", MX + 42, 42); doc.setCharSpace(0);
+  const { doc, font, W, H, MX, logo, brand } = await planPDF(`Road condition survey plan: ${muni}`);
+  doc.setFillColor(...NAVY); doc.rect(0, 0, W, 8, "F"); doc.setFillColor(...ACC); doc.rect(0, 8, W, 2.5, "F");
+  doc.addImage(logo, "PNG", MX, 26, 36 * brand.mark.w / brand.mark.h, 36); font("bold", 8.5, TEAL); doc.setCharSpace(1.2); doc.text(pt(brand.kicker), MX + 42, 42); doc.setCharSpace(0);
   font("black", 19, NAVY); doc.text(pt(`Road condition survey plan`), MX + 42, 62); font("bold", 11, INK); doc.text(pt(muni), MX, 86);
   font("normal", 8.5, MUTED); doc.text(pt(`Prepared ${new Date().toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })} for the governing body and manager`), MX, 99);
   let y = 112; const colW = (W - 2 * MX - 16) / 2;
@@ -560,7 +560,7 @@ async function planProjectBlob() {
     body: [...planNumRows(N).map(([k, v]) => [k === "State road miles left out" ? "State road miles left out (PennDOT maintains)" : k === "Local road miles" ? "Local road miles to rate" : k, mi(v)]), ["Street segments", String(N.segs)], ["Drive days", String(N.days)], ["Estimated field hours", String(N.field)], ...(N.rateHrs ? [["Rating hours", String(N.rateHrs)]] : []), ...(N.fee != null ? [["Estimated fee", `${planMoney(N.fee)} (${planMoney(N.price)} a mile)`]] : [])] });
   y = Math.max(doc.lastAutoTable.finalY, y) + 10; y = Math.max(y, 112 + mh + 12);
   h("Schedule", MX, y); y += 4;
-  doc.autoTable({ startY: y, margin: { left: MX, right: MX }, styles: { font: "Lato", fontSize: 8.2, cellPadding: 2.4, textColor: INK, lineColor: LINE, lineWidth: { bottom: .4 } }, headStyles: { font: "Lato", fontStyle: "bold", fillColor: NAVY, textColor: 255, fontSize: 7.8 },
+  doc.autoTable({ startY: y, margin: { left: MX, right: MX }, styles: { font: "Lato", fontSize: 8.2, cellPadding: 2.4, textColor: INK, lineColor: LINE, lineWidth: { bottom: .4 } }, headStyles: { font: "Lato", fontStyle: "bold", fillColor: HEAD, textColor: 255, fontSize: 7.8 },
     head: [["Day", "Date", "Miles", "Hours", "Area"]], columnStyles: { 0: { cellWidth: 34 }, 1: { cellWidth: 90 }, 2: { cellWidth: 44, halign: "right" }, 3: { cellWidth: 44, halign: "right" } },
     body: D.days.map(d => { const roads = [...new Set(d.order.map(id => S.route.segs.find(x => x.id === id).road))]; return [`Day ${d.n}`, "[date]", mi(d.miles), (Math.round(d.hours * 10) / 10).toFixed(1), pt(roads.slice(0, 5).join(", ") + (roads.length > 5 ? ` and ${roads.length - 5} more` : ""))]; }) });
   y = doc.lastAutoTable.finalY + 12;

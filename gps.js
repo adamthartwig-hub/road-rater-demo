@@ -93,7 +93,7 @@ function projShare() {
   try {
     const st = self["local" + "Storage"];
     if (!hasProject()) { st.removeItem(PROJ_KEY); return; }
-    st.setItem(PROJ_KEY, JSON.stringify({ type: "road-rater-project", v: 1, pid: projPid(), municipality: S.project.municipality, made: new Date().toISOString(),
+    st.setItem(PROJ_KEY, JSON.stringify({ type: "road-rater-project", v: 1, pid: projPid(), municipality: S.project.municipality, brand: brandOf().id, made: new Date().toISOString(),
       segs: S.segments.map(s => ({ id: s.id, code: s.code, pid: s.pid || "", road: s.road, limits: s.limits, filmed: !!s.video, rated: !!(s.nr || s.r?.final) })) }));
   } catch (e) { console.warn("street list not shared", e); }
 }

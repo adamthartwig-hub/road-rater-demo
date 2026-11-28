@@ -1,6 +1,7 @@
 /* Road Rater: PDF report built in the browser (jsPDF and jspdf-autotable in vendor/, Lato embedded),
    and the client package zip (JSZip). Works offline once the app is cached. */
-const HMC = { name: "Hartwig Municipal Consulting" };
+// Company named on the deliverables, from brands.js (the project's "Prepared by" choice).
+const HMC = { get name() { return brandOf().name; }, get short() { return brandOf().short; } };
 const LIBS = {};
 function loadScriptOnce(src) {
   return LIBS[src] ||= new Promise((ok, no) => { const sc = document.createElement("script"); sc.src = src; sc.onload = ok; sc.onerror = () => { delete LIBS[src]; no(new Error(src + " failed to load")); }; document.head.appendChild(sc); });
@@ -12,13 +13,19 @@ async function loadPDFLib() {
   if (!LIBS.assets) LIBS.assets = Promise.all([...["Regular", "Bold", "Black"].map(w => fetch(`vendor/fonts/Lato-${w}.ttf`).then(r => { if (!r.ok) throw new Error("font"); return r.arrayBuffer(); }).then(bufB64)),
     fetch("logo.png").then(r => r.arrayBuffer()).then(b => "data:image/png;base64," + bufB64(b))]).catch(e => { delete LIBS.assets; throw e; });
   const [reg, bold, black, logo] = await LIBS.assets;
-  return { jsPDF: window.jspdf.jsPDF, reg, bold, black, logo };
+  pdfBrand(); const B = brandOf();
+  return { jsPDF: window.jspdf.jsPDF, reg, bold, black, logo: B.logo.src === "logo.png" ? logo : await brandImg(B.logo.src), mark: B.mark.src === "logo.png" ? logo : await brandImg(B.mark.src), brand: B };
 }
 // The embedded font is a Latin subset. Anything outside it is folded to plain letters so nothing prints as a box.
 const PDF_OK = /[\u0020-\u007E\u00A0-\u00FF\u2013\u2014\u2018\u2019\u201C\u201D\u2022\u2026\u2264\u2265\u2212]/;
 function pt(s) { return [...String(s ?? "").normalize("NFC")].map(c => PDF_OK.test(c) ? c : c === "\n" || c === "\t" ? " " : c.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^\u0020-\u007E]/g, "")).join(""); }
 const hex = h => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
-const NAVY = hex("#0A2B50"), TEAL = hex("#4F9091"), INK = hex("#1B2733"), MUTED = hex("#56636F"), LINE = hex("#D7DEE5"), SOFT = hex("#EEF5F5");
+let NAVY = hex("#0A2B50"), TEAL = hex("#4F9091"), HEAD = NAVY, ACC = TEAL, ONDARK = [185, 205, 222], SOFT = hex("#EEF5F5");
+const INK = hex("#1B2733"), MUTED = hex("#56636F"), LINE = hex("#D7DEE5");
+// Set the PDF colors for the project's brand. NAVY is the dark fill and title color, TEAL the rules and kicker text.
+function pdfBrand() { const c = brandOf().pdf; NAVY = hex(c.dark); TEAL = hex(c.rule); HEAD = hex(c.head); ACC = hex(c.accent); ONDARK = hex(c.onDark); SOFT = hex(c.soft); }
+const brandImgs = {};
+function brandImg(src) { return brandImgs[src] ||= fetch(src).then(r => { if (!r.ok) throw new Error(src); return r.arrayBuffer(); }).then(b => "data:image/png;base64," + bufB64(b)).catch(e => { delete brandImgs[src]; throw e; }); }
 
 async function reportPDFBlob() {
   const L = await loadPDFLib(), P = S.project;
@@ -46,7 +53,7 @@ async function reportPDFBlob() {
   const table = (head, body, opt = {}) => {
     doc.autoTable({ startY: y, head: [head.map(pt)], body: body.map(r => r.map(c => (typeof c === "object" && c ? { ...c, content: pt(c.content) } : pt(c)))), margin: { left: MX, right: MX, top: TOP, bottom: BOT },
       styles: { font: "Lato", fontSize: 8.6, textColor: INK, cellPadding: { top: 3.6, bottom: 3.6, left: 4.5, right: 4.5 }, lineColor: LINE, lineWidth: { bottom: .5 }, valign: "top", overflow: "linebreak" },
-      headStyles: { font: "Lato", fontStyle: "bold", fillColor: NAVY, textColor: 255, fontSize: 8, valign: "middle", lineWidth: 0 },
+      headStyles: { font: "Lato", fontStyle: "bold", fillColor: HEAD, textColor: 255, fontSize: 8, valign: "middle", lineWidth: 0 },
       alternateRowStyles: { fillColor: [247, 249, 250] }, rowPageBreak: "avoid", showHead: "everyPage", ...opt,
       didParseCell: d => { if (d.section === "head") { const h = opt.columnStyles?.[d.column.index]?.halign; if (h) d.cell.styles.halign = h; } if (opt.didParseCell) opt.didParseCell(d); } });
     y = doc.lastAutoTable.finalY + 16;
@@ -55,10 +62,17 @@ async function reportPDFBlob() {
 
   /* cover */
   const cw = W(), ch = H();
-  doc.setFillColor(...NAVY); doc.rect(0, 0, cw, 10, "F"); doc.setFillColor(...TEAL); doc.rect(0, 10, cw, 3, "F");
-  doc.addImage(L.logo, "PNG", MX, 78, 81, 90);
-  font("bold", 9.5, TEAL); doc.setCharSpace(1.6); doc.text("HARTWIG MUNICIPAL CONSULTING", MX + 98, 118); doc.setCharSpace(0);
-  font("normal", 9.5, MUTED); doc.text("Municipal management consulting", MX + 98, 134);
+  const B = L.brand;
+  doc.setFillColor(...NAVY); doc.rect(0, 0, cw, 10, "F"); doc.setFillColor(...ACC); doc.rect(0, 10, cw, 3, "F");
+  if (B.wordmark) {
+    // a full wordmark already has the name in it: show it at its own proportions with the tagline under it
+    const lw = 236, lh = lw * B.logo.h / B.logo.w; doc.addImage(L.logo, "PNG", MX, 96, lw, lh);
+    font("normal", 9.5, MUTED); doc.text(pt(B.tagline), MX, 96 + lh + 20);
+  } else {
+    doc.addImage(L.logo, "PNG", MX, 78, 81, 81 * B.logo.h / B.logo.w);
+    font("bold", 9.5, TEAL); doc.setCharSpace(1.6); doc.text(pt(B.kicker), MX + 98, 118); doc.setCharSpace(0);
+    font("normal", 9.5, MUTED); doc.text(pt(B.tagline), MX + 98, 134);
+  }
   font("black", 36, NAVY); doc.text("Road Condition", MX, 280); doc.text("Assessment", MX, 322);
   doc.setDrawColor(...TEAL); doc.setLineWidth(3); doc.line(MX, 344, MX + 90, 344);
   font("bold", 21, INK); const mlines = doc.splitTextToSize(pt(muni), cw - MX * 2); mlines.forEach((l, i) => doc.text(l, MX, 380 + i * 26));
@@ -71,9 +85,12 @@ async function reportPDFBlob() {
     nl.forEach((l, i) => doc.text(l, MX + 16, cy + 18 + i * 14)); cy += bh;
   }
   const by = ch - 170; doc.setFillColor(...NAVY); doc.rect(0, by, cw, 118, "F");
-  font("normal", 10, [185, 205, 222]); doc.text("Prepared by", MX, by + 34);
-  font("black", 16, [255, 255, 255]); doc.text(HMC.name, MX, by + 56);
-  if (P.rater && P.rater !== HMC.name) { font("normal", 10, [185, 205, 222]); doc.text(pt(`Rated by ${P.rater}`), MX, by + 78); }
+  if (B.pdf.stripe) { doc.setFillColor(...ACC); doc.rect(0, by, cw, 3, "F"); }
+  font("normal", 10, ONDARK); doc.text("Prepared by", MX, by + 34);
+  font("black", 16, [255, 255, 255]); doc.text(pt(B.name), MX, by + 56);
+  let ry = by + 78;
+  if (B.web) { font("normal", 10, ONDARK); doc.text(pt(B.web), MX, ry); ry += 16; }
+  if (P.rater && P.rater !== B.name && P.rater !== B.short) { font("normal", 10, ONDARK); doc.text(pt(`Rated by ${P.rater}`), MX, ry); }
 
   /* summary */
   h2("Summary", true);
@@ -199,7 +216,7 @@ async function reportPDFBlob() {
     doc.setPage(i); const pw = W(), phh = H();
     doc.setDrawColor(...LINE); doc.setLineWidth(.6); doc.line(MX, phh - 44, pw - MX, phh - 44);
     font("bold", 7.8, INK); doc.text(doc.splitTextToSize(pt(`Road Condition Assessment \u00b7 ${muni}`), pw - MX * 2 - 80)[0], MX, phh - 31);
-    font("normal", 7.5, MUTED); doc.text(`Prepared by ${HMC.name}`, MX, phh - 20);
+    font("normal", 7.5, MUTED); doc.text(pt(`Prepared by ${B.name}${B.web ? ` \u00b7 ${B.web}` : ""}`), MX, phh - 20);
     font("bold", 7.8, NAVY); doc.text(`Page ${i} of ${n}`, pw - MX, phh - 31, { align: "right" });
     if (P.notice && i > 1) { font("bold", 7.2, TEAL); doc.text(pt(P.notice), pw - MX, 34, { align: "right", maxWidth: pw - MX * 2 }); }
   }
@@ -221,10 +238,10 @@ async function clientPackageBlob() {
   if (m && rated().length) add(`${base}_paving_plan.csv`, planCSV(), "The draft paving plan, one row per treatment by year, with escalated cost estimates.");
   add(`${base}_road_ratings.json`, JSON.stringify(S, null, 1), "The Road Rater project file. Open it in Road Rater to review or update the ratings.");
   const P = S.project, nl = "\r\n";
-  const readme = [`Road Rating Package: ${P.municipality || "Municipality"}`, `Prepared by ${HMC.name}`, `Created ${new Date().toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })}`, "",
+  const readme = [`Road Rating Package: ${P.municipality || "Municipality"}`, `Prepared by ${brandOf().name}`, ...(brandOf().web ? [brandOf().web] : []), `Created ${new Date().toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })}`, "",
     ...(P.notice ? [P.notice, ""] : []),
     "What is in this package", "", ...files.flatMap(([f, d]) => [f, "  " + d, ""]),
-    "Videos", "  The drive videos are not in this package because of their size. They are kept separately. Ask Hartwig Municipal Consulting if you need a copy.", "",
+    "Videos", `  The drive videos are not in this package because of their size. They are kept separately. Ask ${brandOf().short} if you need a copy.`, "",
     "Notes", "  Ratings use a 1 to 5 visual pavement condition scale, where 5 is excellent and 1 is failed.", "  Costs are planning-level estimates and should be confirmed against current bid prices.",
     ...(S.coverage ? [`  Survey coverage: ${covAttr(S.coverage)}.`] : []), ""].join(nl);
   z.file("README.txt", readme);

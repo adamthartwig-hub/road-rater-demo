@@ -1,7 +1,9 @@
 /* Road Rater: Excel workbook in the Hartwig road condition inventory format.
    build(S, ExcelJS) -> workbook. read(buffer, ExcelJS) -> partial project. Works in the browser and in Node. */
 (function (g) {
-  const NAVY = "FF1F3864", GREY = "FF595959", LINE = "FFBFBFBF", BAND = "FFF2F2F2", GROUP = "FFD9E1F2";
+  // NAVY, HEAD, RULE and GROUP follow the project's brand (opts.brand from brands.js); Hartwig when none is given.
+  let NAVY = "FF1F3864", HEAD = NAVY, RULE = "FF4F9091", GROUP = "FFD9E1F2";
+  const GREY = "FF595959", LINE = "FFBFBFBF", BAND = "FFF2F2F2";
   const CF = [[5, 5, "FF00B050", "FF000000"], [4, 4, "FF92D050", "FF000000"], [3, 3, "FFFFE699", "FF000000"], [2, 2, "FFF4B183", "FF000000"], [1, 1, "FFC00000", "FFFFFFFF"]];
   const N = 5, S0 = 6, S1 = S0 + N - 1; // Rating Scale rows 6 to 10, one per rating
   const fillOf = r => { for (const [lo, hi, f] of CF) if (r >= lo && r <= hi) return f; return null; };
@@ -26,7 +28,7 @@
   function sub(ws, cell, text) { const c = ws.getCell(cell); c.value = text; c.font = { name: "Calibri", size: 10, color: { argb: GREY } }; }
   function header(ws, rowNo, startCol, labels) {
     const row = ws.getRow(rowNo);
-    labels.forEach((l, i) => { const c = row.getCell(startCol + i); c.value = l; c.font = { name: "Calibri", size: 11, bold: true, color: { argb: "FFFFFFFF" } }; c.fill = solid(NAVY); c.border = border; c.alignment = { horizontal: "center", vertical: "middle", wrapText: true }; });
+    labels.forEach((l, i) => { const c = row.getCell(startCol + i); c.value = l; c.font = { name: "Calibri", size: 11, bold: true, color: { argb: "FFFFFFFF" } }; c.fill = solid(HEAD); c.border = border; c.alignment = { horizontal: "center", vertical: "middle", wrapText: true }; });
     row.height = 31.5;
   }
   function body(c, align, banded, bold) { c.font = { name: "Calibri", size: 10, bold: !!bold }; c.border = border; c.alignment = { horizontal: align, vertical: "middle", wrapText: true }; if (banded) c.fill = solid(BAND); }
@@ -37,7 +39,9 @@
 
   function build(S, ExcelJS, opts = {}) {
     const wb = new ExcelJS.Workbook();
-    wb.creator = "Hartwig Municipal Consulting"; wb.calcProperties = { fullCalcOnLoad: true };
+    const BR = opts.brand || { name: "Hartwig Municipal Consulting", kicker: "HARTWIG MUNICIPAL CONSULTING", xl: { dark: "FF1F3864", head: "FF1F3864", rule: "FF4F9091", group: "FFD9E1F2" } };
+    NAVY = BR.xl.dark; HEAD = BR.xl.head; RULE = BR.xl.rule; GROUP = BR.xl.group;
+    wb.creator = BR.name; wb.company = BR.name; wb.calcProperties = { fullCalcOnLoad: true };
     const mun = S.project.municipality || "Municipality";
     const segs = [...S.segments].sort((a, b) => (a.nr ? 99 : a.r?.final ?? 98) - (b.nr ? 99 : b.r?.final ?? 98));
     const blankRows = opts.blankRows ?? 25;
@@ -50,7 +54,7 @@
     /* Start Here */
     const st = wb.addWorksheet("Start Here", { properties: { tabColor: { argb: NAVY } } }); setup(st, false);
     st.getColumn(2).width = 28; st.getColumn(3).width = 70;
-    sub(st, "B2", "HARTWIG MUNICIPAL CONSULTING"); st.getCell("B2").font = { name: "Calibri", size: 10, bold: true, color: { argb: "FF4F9091" } };
+    sub(st, "B2", BR.kicker); st.getCell("B2").font = { name: "Calibri", size: 10, bold: true, color: { argb: RULE } };
     title(st, "B3", `${mun} - Road Condition Inventory and Ratings`, 16); st.getCell("B3").value = { formula: `IF(C6="","Municipality",C6)&" - Road Condition Inventory and Ratings"`, result: `${mun} - Road Condition Inventory and Ratings` };
     sub(st, "B4", "1 to 5 visual pavement condition scale. Built with the Road Rater tool.");
     [["Municipality", S.project.municipality], ["Survey", S.project.season], ["Rater", S.project.rater], ["Notes", S.project.notes]].forEach(([k, v], i) => {

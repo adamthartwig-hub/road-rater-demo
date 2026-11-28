@@ -1,12 +1,13 @@
 /* Road Rater service worker: keeps the app working offline and lets it install to the home screen.
    Bump VERSION on every publish so phones pick up the new files. Regenerate with ./make-sw.sh */
-const VERSION = "rr-20261127210555";
+const VERSION = "rr-20261128112715";
 const SHELL = [
   "./",
   "app.js",
   "apple-touch-icon-precomposed.png",
   "apple-touch-icon.png",
   "assets.js",
+  "brands.js",
   "capture.css",
   "capture.html",
   "capture.js",
