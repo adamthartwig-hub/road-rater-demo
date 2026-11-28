@@ -1,6 +1,6 @@
 /* Road Rater service worker: keeps the app working offline and lets it install to the home screen.
    Bump VERSION on every publish so phones pick up the new files. Regenerate with ./make-sw.sh */
-const VERSION = "rr-20261128112715";
+const VERSION = "rr-20261128113415";
 const SHELL = [
   "./",
   "app.js",
@@ -8,6 +8,10 @@ const SHELL = [
   "apple-touch-icon.png",
   "assets.js",
   "brands.js",
+  "brands/kafferlin-logo-dark.png",
+  "brands/kafferlin-logo-light.png",
+  "brands/kafferlin-mark.png",
+  "brands/kafferlin.js",
   "capture.css",
   "capture.html",
   "capture.js",

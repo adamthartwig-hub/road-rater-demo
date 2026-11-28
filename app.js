@@ -405,11 +405,11 @@ function rMuni() {
         <label class="f">County <span class="opt">(optional, helps find the right place)</span><input id="pCounty" value="${esc(p.county)}" placeholder="e.g. Butler"></label>
         <label class="f">State<input id="pState" value="${esc(p.state)}" placeholder="Pennsylvania"></label>
       </div>
+      ${brandChoices().length > 1 ? `<label class="f">Report prepared by <span class="opt">(the company named on the report, Excel and client package)</span><select id="pBrand">${brandChoices().map(b => `<option value="${b.id}" ${brandOf(p).id === b.id ? "selected" : ""}>${esc(b.short)}</option>`).join("")}</select></label>` : ""}
       <button type="button" class="btn big" id="bFind">${S.area ? "Find on the map again" : "Find on the map"}</button>
       <div id="areaMsg" aria-live="polite">${areaMsgHTML()}</div>
-      <details class="more-fields" ${p.rater || p.season || p.notes || brandOf(p).id !== BRAND_DEFAULT ? "open" : ""}><summary>Optional details for the report</summary>
+      <details class="more-fields" ${p.rater || p.season || p.notes ? "open" : ""}><summary>Optional details for the report</summary>
         <label class="f">Who is rating (your name or company)<input id="pRater" value="${esc(p.rater)}" placeholder="Your name"></label>
-        ${brandChoices().length > 1 ? `<label class="f">Prepared by <span class="opt">(the company named on the report, Excel and client package)</span><select id="pBrand">${brandChoices().map(b => `<option value="${b.id}" ${brandOf(p).id === b.id ? "selected" : ""}>${esc(b.short)}</option>`).join("")}</select></label>` : ""}
         <label class="f">Survey name<input id="pSeason" value="${esc(p.season)}" placeholder="e.g. Video windshield survey, October 2026"></label>
         <label class="f">Notes<textarea id="pNotes" rows="2">${esc(p.notes)}</textarea></label>
       </details>
@@ -632,6 +632,7 @@ function rDeliver() {
     <div class="stack">
       <div class="card dl-main">
         <h3>The report</h3>
+        ${brandChoices().length > 1 ? `<label class="f">Prepared by<select id="dBrand">${brandChoices().map(b => `<option value="${b.id}" ${brandOf().id === b.id ? "selected" : ""}>${esc(b.short)}</option>`).join("")}</select></label>` : ""}
         <p class="small">A PDF with a cover page, the summary, miles by rating, the paving plan, coverage, the full road inventory and the method. Ready to print or email.</p>
         <button type="button" class="btn teal big wide" id="bReport">Download the PDF report</button>
         <h3 style="margin-top:20px">Everything in one file</h3>
@@ -654,6 +655,7 @@ function rDeliver() {
   </div>`}
   ${stepFoot("deliver")}`;
   const mark = ok => { if (ok) { S.steps.delivered = today(); persist(); rDeliver(); } };
+  { const b = $("#dBrand"); if (b) b.onchange = () => { S.project.brand = b.value; persist(); toast(`Reports will say prepared by ${brandOf().short}`); }; }
   if ($("#bReport")) {
     $("#bReport").onclick = async () => mark(await downloadReportPDF());
     $("#bPkg").onclick = async () => mark(await downloadPackage());
